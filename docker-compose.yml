@@ -1,0 +1,23 @@
+services:
+  tasktracker:
+    image: python:3.12-slim
+    container_name: tasktracker
+    working_dir: /app
+    volumes:
+      - ./:/app
+      - tasktracker-data:/data
+    ports:
+      - "8099:8099"
+    env_file:
+      - .env
+    environment:
+      - TASKTRACKER_DB=/data/tasktracker.db
+      - TASKTRACKER_HOST=0.0.0.0
+      - TASKTRACKER_PORT=8099
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    entrypoint: ["/bin/bash", "/app/start.sh"]
+    restart: unless-stopped
+
+volumes:
+  tasktracker-data:

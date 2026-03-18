@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TaskTracker</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+    <div class="app">
+        <aside class="sidebar">
+            <h1>TaskTracker</h1>
+            <nav>
+                <a href="#" data-view="board" class="active">📋 Board</a>
+                <a href="#" data-view="list">📄 List</a>
+                <a href="#" data-view="projects">📁 Projects</a>
+                <a href="#" data-view="inbox">📥 Inbox</a>
+                <a href="#" data-view="stats">📊 Dashboard</a>
+                <a href="#" data-view="export">📤 Export</a>
+            </nav>
+            <div class="theme-toggle" onclick="toggleTheme()">
+                <span id="theme-icon">&#9790;</span> <span id="theme-label">Dark mode</span>
+            </div>
+        </aside>
+
+        <main class="main">
+            <!-- Board View -->
+            <section id="view-board">
+                <div class="toolbar">
+                    <h2>Board</h2>
+                    <select id="filter-context">
+                        <option value="">All contexts</option>
+                        <option value="pro">Pro</option>
+                        <option value="perso">Perso</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                    <select id="filter-project">
+                        <option value="">All projects</option>
+                    </select>
+                    <input type="text" id="filter-search" placeholder="Search...">
+                    <button class="btn" onclick="openNewTaskModal()">+ New Task</button>
+                </div>
+                <div class="quick-add">
+                    <input type="text" id="quick-add-input" placeholder="Quick add task... (Enter to create)" autocomplete="off">
+                    <select id="quick-add-context">
+                        <option value="perso">Perso</option>
+                        <option value="pro">Pro</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                    <select id="quick-add-status">
+                        <option value="backlog">Backlog</option>
+                        <option value="todo">To Do</option>
+                    </select>
+                </div>
+                <div class="board" id="kanban-board"></div>
+            </section>
+
+            <!-- List View -->
+            <section id="view-list" style="display:none">
+                <div class="toolbar">
+                    <h2>Task List</h2>
+                    <select id="list-filter-context">
+                        <option value="">All contexts</option>
+                        <option value="pro">Pro</option>
+                        <option value="perso">Perso</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                    <select id="list-filter-status">
+                        <option value="">Active statuses</option>
+                        <option value="backlog">Backlog</option>
+                        <option value="todo">To Do</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="blocked">Blocked</option>
+                        <option value="done">Done</option>
+                    </select>
+                    <input type="text" id="list-search" placeholder="Search...">
+                    <button class="btn" onclick="openNewTaskModal()">+ New Task</button>
+                </div>
+                <table class="table-view">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Title</th>
+                            <th>Context</th>
+                            <th>Status</th>
+                            <th>Priority</th>
+                            <th>Due Date</th>
+                            <th>Project</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody id="task-table-body"></tbody>
+                </table>
+            </section>
+
+            <!-- Projects View -->
+            <section id="view-projects" style="display:none">
+                <div class="toolbar">
+                    <h2 id="projects-heading">Projects</h2>
+                    <select id="projects-filter-context">
+                        <option value="">All contexts</option>
+                        <option value="pro">Pro</option>
+                        <option value="perso">Perso</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                    <select id="projects-filter-status">
+                        <option value="">All statuses</option>
+                        <option value="active">Active</option>
+                        <option value="on_hold">On Hold</option>
+                        <option value="completed">Completed</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                    <button class="btn" onclick="openNewProjectModal()">+ New Project</button>
+                </div>
+                <div id="projects-list"></div>
+                <!-- Project Kanban (drill-down) -->
+                <div id="project-kanban" style="display:none">
+                    <div class="toolbar">
+                        <button class="btn btn-outline" onclick="closeProjectKanban()">&larr; Back to Projects</button>
+                        <h2 id="project-kanban-title"></h2>
+                        <button class="btn" onclick="openNewTaskInProject()">+ New Task</button>
+                        <button class="btn btn-outline" onclick="openEditProjectModal(currentProjectId)">Edit Project</button>
+                    </div>
+                    <div class="board" id="project-kanban-board"></div>
+                </div>
+            </section>
+
+            <!-- Inbox View -->
+            <section id="view-inbox" style="display:none">
+                <div class="toolbar">
+                    <h2>Inbox</h2>
+                    <button class="btn btn-outline" onclick="reprocessInbox()">Reprocess Failed</button>
+                </div>
+                <div id="inbox-list"></div>
+            </section>
+
+            <!-- Stats View -->
+            <section id="view-stats" style="display:none">
+                <div class="toolbar"><h2>Dashboard</h2></div>
+                <div class="stats-grid" id="stats-grid"></div>
+                <div id="stats-details"></div>
+            </section>
+
+            <!-- Export View -->
+            <section id="view-export" style="display:none">
+                <div class="toolbar">
+                    <h2>Export for Claude Review</h2>
+                    <button class="btn" onclick="generateExport()">Generate Summary</button>
+                    <button class="btn btn-outline" onclick="copyExport()">Copy to Clipboard</button>
+                    <button class="btn btn-outline" onclick="downloadExport()">Download</button>
+                </div>
+                <pre class="export-preview" id="export-preview">Click "Generate Summary" to create a review export.</pre>
+            </section>
+        </main>
+    </div>
+
+    <!-- Task Modal -->
+    <div class="modal-overlay" id="task-modal">
+        <div class="modal">
+            <h3 id="modal-title">New Task</h3>
+            <input type="hidden" id="task-edit-id">
+            <div class="form-group">
+                <label>Title</label>
+                <input type="text" id="task-title" placeholder="Task title">
+            </div>
+            <div class="form-group">
+                <label>Description</label>
+                <textarea id="task-description" placeholder="Optional details"></textarea>
+            </div>
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                <div class="form-group">
+                    <label>Context</label>
+                    <select id="task-context">
+                        <option value="perso">Perso</option>
+                        <option value="pro">Pro</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Priority</label>
+                    <select id="task-priority">
+                        <option value="medium">Medium</option>
+                        <option value="critical">Critical</option>
+                        <option value="high">High</option>
+                        <option value="low">Low</option>
+                        <option value="someday">Someday</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Status</label>
+                    <select id="task-status">
+                        <option value="backlog">Backlog</option>
+                        <option value="todo">To Do</option>
+                        <option value="in_progress">In Progress</option>
+                        <option value="blocked">Blocked</option>
+                        <option value="done">Done</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Due Date</label>
+                    <input type="date" id="task-due-date">
+                </div>
+                <div class="form-group">
+                    <label>Project</label>
+                    <select id="task-project"><option value="">None</option></select>
+                </div>
+                <div class="form-group">
+                    <label>Assigned To</label>
+                    <input type="text" id="task-assigned" placeholder="e.g. John">
+                </div>
+                <div class="form-group">
+                    <label>Recurrence</label>
+                    <select id="task-recurrence">
+                        <option value="">None</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                        <option value="yearly">Yearly</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-group">
+                <label>Tags (comma-separated)</label>
+                <input type="text" id="task-tags" placeholder="e.g. travel, booking">
+            </div>
+            <!-- Notes Section (only visible when editing) -->
+            <div id="task-notes-section" style="display:none">
+                <div class="form-group" style="margin-bottom:8px;">
+                    <label>Notes</label>
+                </div>
+                <div id="task-notes-list"></div>
+                <div style="display:flex; gap:8px; margin-bottom:14px;">
+                    <input type="text" id="task-note-input" placeholder="Add a note..." style="flex:1; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 12px; border-radius:var(--radius); font-size:13px;">
+                    <button class="btn btn-sm" onclick="addNote()">Add</button>
+                </div>
+            </div>
+
+            <div class="form-actions">
+                <button class="btn btn-danger" id="modal-delete-btn" onclick="deleteTask(document.getElementById('task-edit-id').value)" style="display:none; margin-right:auto;">Delete</button>
+                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
+                <button class="btn" onclick="saveTask()">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Project Modal -->
+    <div class="modal-overlay" id="project-modal">
+        <div class="modal">
+            <h3 id="project-modal-title">New Project</h3>
+            <input type="hidden" id="project-edit-id">
+            <div class="form-group">
+                <label>Name</label>
+                <input type="text" id="project-name" placeholder="Project name">
+            </div>
+            <div class="form-group">
+                <label>Description</label>
+                <textarea id="project-description" placeholder="Optional description"></textarea>
+            </div>
+            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                <div class="form-group">
+                    <label>Context</label>
+                    <select id="project-context">
+                        <option value="perso">Perso</option>
+                        <option value="pro">Pro</option>
+                        <option value="family">Family</option>
+                        <option value="community">Community</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label>Status</label>
+                    <select id="project-status">
+                        <option value="active">Active</option>
+                        <option value="on_hold">On Hold</option>
+                        <option value="completed">Completed</option>
+                        <option value="cancelled">Cancelled</option>
+                    </select>
+                </div>
+            </div>
+            <!-- Project Notes (only visible when editing) -->
+            <div id="project-notes-section" style="display:none">
+                <div class="form-group" style="margin-bottom:8px;">
+                    <label>Notes</label>
+                </div>
+                <div id="project-notes-list"></div>
+                <div style="display:flex; gap:8px; margin-bottom:14px;">
+                    <input type="text" id="project-note-input" placeholder="Add a note..." style="flex:1; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 12px; border-radius:var(--radius); font-size:13px;">
+                    <button class="btn btn-sm" onclick="addProjectNote()">Add</button>
+                </div>
+            </div>
+            <div class="form-actions">
+                <button class="btn btn-outline" onclick="closeProjectModal()">Cancel</button>
+                <button class="btn" onclick="saveProject()">Save</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast notification -->
+    <div class="toast" id="toast"></div>
+
+    <script src="/static/app.js"></script>
+</body>
+</html>
