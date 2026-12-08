@@ -4,256 +4,340 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>TaskTracker</title>
-    <link rel="stylesheet" href="/static/style.css?v=8">
+    <script>
+    // Apply the saved theme before the first paint (no light flash in dark mode)
+    try { if (localStorage.getItem('theme') === 'dark') document.documentElement.classList.add('dark'); } catch (e) {}
+    </script>
+    <meta name="color-scheme" content="light dark">
+    <link rel="stylesheet" href="/static/style.css?v=10">
     <link rel="manifest" href="/manifest.json">
-    <meta name="theme-color" content="#6366f1">
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+    <meta name="theme-color" content="#1a1d27" media="(prefers-color-scheme: dark)">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
     <meta name="apple-mobile-web-app-title" content="Tasks">
     <link rel="icon" type="image/svg+xml" href="/static/favicon.svg">
     <link rel="icon" type="image/png" sizes="192x192" href="/static/icon-192.png">
     <link rel="apple-touch-icon" href="/static/icon-192.png">
 </head>
 <body>
+    <!-- Icon set: line icons drawn for this app, referenced with <use href="#i-..."> -->
+    <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+        <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+        <symbol id="i-board" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18M15 3v18"/></symbol>
+        <symbol id="i-list" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+        <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6z"/></symbol>
+        <symbol id="i-review" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></symbol>
+        <symbol id="i-projects" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+        <symbol id="i-telegram" viewBox="0 0 24 24"><path d="M21 3 10 14"/><path d="M21 3 14.5 21l-4-7.5L3 9.5z"/></symbol>
+        <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></symbol>
+        <symbol id="i-export" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+        <symbol id="i-more" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 13.5A8.5 8.5 0 1 1 10.5 3.5a6.5 6.5 0 0 0 10 10z"/></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+        <symbol id="i-density" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/></symbol>
+        <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+        <symbol id="i-repeat" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="M7 22l-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></symbol>
+        <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7"/></symbol>
+        <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+        <symbol id="i-mail" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></symbol>
+        <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+        <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></symbol>
+        <symbol id="i-filter" viewBox="0 0 24 24"><path d="M3 5h18l-7 8v6l-4 2v-8z"/></symbol>
+        <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+        <symbol id="i-sync" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+        <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
+        <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.2 9.2a3 3 0 0 1 5.7 1.1c0 2-2.9 2.6-2.9 4.2M12 17.5h.01"/></symbol>
+        <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+        <symbol id="i-next" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
+    </svg>
+
     <div class="app">
         <aside class="sidebar">
             <h1>TaskTracker</h1>
-            <div id="sync-status" class="sync-status" onclick="manualSync()">
-                <span id="sync-icon">&#9679;</span>
-                <span id="sync-label">Synced</span>
-            </div>
-            <nav>
-                <a href="#stats" data-view="stats" class="nav-primary"><span class="nav-ico">📊</span><span class="nav-lbl">Dashboard</span></a>
-                <a href="#board" data-view="board" class="nav-primary active"><span class="nav-ico">📋</span><span class="nav-lbl">Board</span></a>
-                <a href="#list" data-view="list" class="nav-primary"><span class="nav-ico">📄</span><span class="nav-lbl">List</span></a>
-                <a href="#inbox" data-view="inbox" class="nav-primary"><span class="nav-ico">📥</span><span class="nav-lbl">Inbox</span></a>
-                <a href="#review" data-view="review" class="nav-secondary"><span class="nav-ico">🎯</span><span class="nav-lbl">Review</span></a>
-                <a href="#projects" data-view="projects" class="nav-secondary"><span class="nav-ico">📁</span><span class="nav-lbl">Projects</span></a>
-                <a href="#telegram" data-view="telegram" class="nav-secondary"><span class="nav-ico">📨</span><span class="nav-lbl">Telegram</span></a>
-                <a href="#calendar" data-view="calendar" class="nav-secondary"><span class="nav-ico">📅</span><span class="nav-lbl">Calendar</span></a>
-                <a href="#export" data-view="export" class="nav-secondary"><span class="nav-ico">📤</span><span class="nav-lbl">Export</span></a>
-                <button type="button" class="nav-more" onclick="toggleMoreSheet()"><span class="nav-ico">☰</span><span class="nav-lbl">More</span></button>
+            <button type="button" id="sync-status" class="sync-status" onclick="toggleSyncPanel(event)" aria-haspopup="true" aria-expanded="false">
+                <span id="sync-icon" class="sync-dot" aria-hidden="true"></span>
+                <span id="sync-label">Checking connection</span>
+            </button>
+            <nav aria-label="Views">
+                <a href="#stats" data-view="stats" class="nav-primary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-dashboard"/></svg><span class="nav-lbl">Dashboard</span></a>
+                <a href="#board" data-view="board" class="nav-primary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-board"/></svg><span class="nav-lbl">Board</span></a>
+                <a href="#list" data-view="list" class="nav-primary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-list"/></svg><span class="nav-lbl">List</span></a>
+                <a href="#inbox" data-view="inbox" class="nav-primary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-inbox"/></svg><span class="nav-lbl">Inbox</span></a>
+                <a href="#review" data-view="review" class="nav-secondary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-review"/></svg><span class="nav-lbl">Review</span></a>
+                <a href="#projects" data-view="projects" class="nav-secondary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-projects"/></svg><span class="nav-lbl">Projects</span></a>
+                <a href="#calendar" data-view="calendar" class="nav-secondary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-calendar"/></svg><span class="nav-lbl">Calendar</span></a>
+                <a href="#telegram" data-view="telegram" class="nav-secondary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-telegram"/></svg><span class="nav-lbl">Telegram</span></a>
+                <a href="#export" data-view="export" class="nav-secondary"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-export"/></svg><span class="nav-lbl">Export</span></a>
+                <button type="button" class="nav-more" onclick="toggleMoreSheet()" aria-expanded="false" aria-controls="more-sheet"><svg class="ico nav-ico" aria-hidden="true"><use href="#i-more"/></svg><span class="nav-lbl">More</span></button>
             </nav>
-            <div id="more-sheet" class="more-sheet" onclick="if(event.target===this)closeMoreSheet()">
-                <div class="more-sheet-panel">
+            <div id="more-sheet" class="more-sheet" onclick="if(event.target===this)closeMoreSheet()" inert>
+                <div class="more-sheet-panel" role="dialog" aria-label="More">
                     <div class="more-sheet-handle"></div>
-                    <div class="more-sheet-title">More</div>
                     <div class="more-sheet-grid">
-                        <a href="#review" data-view="review" class="sheet-link"><span class="nav-ico">🎯</span><span>Review</span></a>
-                        <a href="#projects" data-view="projects" class="sheet-link"><span class="nav-ico">📁</span><span>Projects</span></a>
-                        <a href="#calendar" data-view="calendar" class="sheet-link"><span class="nav-ico">📅</span><span>Calendar</span></a>
-                        <a href="#telegram" data-view="telegram" class="sheet-link"><span class="nav-ico">📨</span><span>Telegram</span></a>
-                        <a href="#export" data-view="export" class="sheet-link"><span class="nav-ico">📤</span><span>Export</span></a>
+                        <a href="#review" data-view="review" class="sheet-link"><svg class="ico" aria-hidden="true"><use href="#i-review"/></svg><span>Review</span></a>
+                        <a href="#projects" data-view="projects" class="sheet-link"><svg class="ico" aria-hidden="true"><use href="#i-projects"/></svg><span>Projects</span></a>
+                        <a href="#calendar" data-view="calendar" class="sheet-link"><svg class="ico" aria-hidden="true"><use href="#i-calendar"/></svg><span>Calendar</span></a>
+                        <a href="#telegram" data-view="telegram" class="sheet-link"><svg class="ico" aria-hidden="true"><use href="#i-telegram"/></svg><span>Telegram</span></a>
+                        <a href="#export" data-view="export" class="sheet-link"><svg class="ico" aria-hidden="true"><use href="#i-export"/></svg><span>Export</span></a>
+                    </div>
+                    <div class="more-sheet-section">
+                        <button type="button" class="sheet-row" onclick="toggleTheme()"><svg class="ico" aria-hidden="true"><use href="#i-moon" class="theme-use"/></svg><span class="theme-label">Dark mode</span></button>
+                        <button type="button" class="sheet-row" onclick="toggleDensity()"><svg class="ico" aria-hidden="true"><use href="#i-density"/></svg><span>Density: <span class="density-label">Compact</span></span></button>
+                        <button type="button" class="sheet-row" onclick="closeMoreSheet(); showShortcutsHelp()"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg><span>Search syntax and shortcuts</span></button>
+                    </div>
+                    <div class="more-sheet-section">
+                        <div class="more-sheet-title">Saved views</div>
+                        <div class="saved-views-list sheet-saved-views"></div>
                     </div>
                 </div>
             </div>
             <div class="saved-views">
                 <div class="saved-views-header">
                     Saved views
-                    <button class="saved-view-add" onclick="saveCurrentView()" title="Save current view">+</button>
+                    <button type="button" class="saved-view-add" onclick="saveCurrentView()" title="Save the current view" aria-label="Save the current view">+</button>
                 </div>
-                <div id="saved-views-list"></div>
+                <div id="saved-views-list" class="saved-views-list"></div>
             </div>
             <div class="sidebar-footer">
-                <div class="theme-toggle" onclick="toggleTheme()">
-                    <span id="theme-icon">&#9790;</span> <span id="theme-label">Dark mode</span>
-                </div>
-                <div class="density-toggle" onclick="toggleDensity()">
-                    <span id="density-icon">&#9783;</span> <span id="density-label">Compact</span>
-                </div>
-                <div class="help-link" onclick="showShortcutsHelp()">
-                    <span>&#9072;</span> <span>Shortcuts (?)</span>
-                </div>
+                <button type="button" class="theme-toggle" onclick="toggleTheme()">
+                    <svg class="ico" aria-hidden="true"><use href="#i-moon" class="theme-use"/></svg><span class="theme-label">Dark mode</span>
+                </button>
+                <button type="button" class="density-toggle" onclick="toggleDensity()">
+                    <svg class="ico" aria-hidden="true"><use href="#i-density"/></svg><span class="density-label">Compact</span>
+                </button>
+                <button type="button" class="help-link" onclick="showShortcutsHelp()">
+                    <svg class="ico" aria-hidden="true"><use href="#i-keyboard"/></svg><span>Shortcuts (?)</span>
+                </button>
             </div>
         </aside>
 
+        <div id="sync-panel" class="sync-panel" hidden></div>
+
         <main class="main">
+            <div class="mobile-sync" id="mobile-sync" role="button" tabindex="0" onclick="toggleSyncPanel(event)"><span class="sync-dot" aria-hidden="true"></span><span class="mobile-sync-label">Checking connection</span></div>
+            <div class="cache-banner" id="cache-banner" hidden>Offline: you are looking at the copy saved on this device.</div>
+
             <!-- Board View -->
             <section id="view-board">
                 <div class="toolbar">
                     <h2>Board</h2>
-                    <select id="filter-context">
-                        <option value="">All contexts</option>
-                        <option value="pro">Pro</option>
-                        <option value="perso">Perso</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                    <select id="filter-project">
-                        <option value="">All projects</option>
-                    </select>
-                    <input type="text" id="filter-search" placeholder="Search or #123 or is:overdue priority:high">
-                    <button class="btn" onclick="openNewTaskModal()">+ New Task</button>
+                    <button type="button" class="btn btn-outline filter-toggle" onclick="toggleFilters('board-filters', this)" aria-expanded="false" aria-controls="board-filters"><svg class="ico" aria-hidden="true"><use href="#i-filter"/></svg>Filters<span class="filter-count"></span></button>
+                    <div class="filters" id="board-filters">
+                        <label class="filter-field"><span class="filter-label">Context</span>
+                        <select id="filter-context">
+                            <option value="">All contexts</option>
+                            <option value="pro">Pro</option>
+                            <option value="perso">Perso</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Project</span>
+                        <select id="filter-project">
+                            <option value="">All projects</option>
+                        </select></label>
+                    </div>
+                    <label class="search-field"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only">Search tasks</span>
+                    <input type="search" id="filter-search" placeholder="Search, #123, is:overdue, priority:high" autocomplete="off"></label>
+                    <button type="button" class="btn btn-primary-action" onclick="openNewTaskModal()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
                 </div>
+                <div class="search-hint" id="board-search-hint" hidden></div>
                 <div class="quick-add">
-                    <input type="text" id="quick-add-input" placeholder='Quick add: "Buy milk @perso !high tomorrow #shopping +garden"' autocomplete="off">
+                    <label class="sr-only" for="quick-add-input">Quick add a task</label>
+                    <input type="text" id="quick-add-input" placeholder='Quick add: "Buy milk @perso !high tomorrow #shopping +garden"' autocomplete="off" enterkeyhint="done">
                     <span class="quick-add-hint">Enter to create</span>
+                    <button type="button" class="btn btn-sm quick-add-btn" onclick="submitQuickAdd()">Add</button>
                 </div>
-                <div class="board" id="kanban-board"></div>
+                <details class="quick-add-help">
+                    <summary>Quick add syntax</summary>
+                    <p><code>@pro</code> <code>@perso</code> <code>@family</code> <code>@community</code> context · <code>!high</code> priority · <code>today</code>, <code>tomorrow</code>, <code>fri</code>, <code>2026-12-24</code> due date · <code>#tag</code> · <code>+project</code></p>
+                </details>
+                <div class="board-seg" id="board-seg" role="tablist" aria-label="Board columns"></div>
+                <div class="board" id="kanban-board" aria-live="polite"></div>
             </section>
 
             <!-- List View -->
             <section id="view-list" style="display:none">
                 <div class="toolbar">
-                    <h2>Task List</h2>
-                    <select id="list-filter-context">
-                        <option value="">All contexts</option>
-                        <option value="pro">Pro</option>
-                        <option value="perso">Perso</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                    <select id="list-filter-status">
-                        <option value="">Active statuses</option>
-                        <option value="backlog">Backlog</option>
-                        <option value="todo">To Do</option>
-                        <option value="in_progress">In Progress</option>
-                        <option value="blocked">Blocked</option>
-                        <option value="done">Done</option>
-                    </select>
-                    <select id="list-filter-priority">
-                        <option value="">All priorities</option>
-                        <option value="critical">Critical</option>
-                        <option value="high">High</option>
-                        <option value="medium">Medium</option>
-                        <option value="low">Low</option>
-                        <option value="someday">Someday</option>
-                    </select>
-                    <select id="list-filter-missing">
-                        <option value="">Has any</option>
-                        <option value="due">No due date</option>
-                        <option value="project">No project</option>
-                        <option value="tags">No tags</option>
-                    </select>
-                    <input type="text" id="list-search" placeholder="Search or is:overdue tag:meeting">
-                    <button class="btn" onclick="openNewTaskModal()">+ New Task</button>
+                    <h2>Task list</h2>
+                    <button type="button" class="btn btn-outline filter-toggle" onclick="toggleFilters('list-filters', this)" aria-expanded="false" aria-controls="list-filters"><svg class="ico" aria-hidden="true"><use href="#i-filter"/></svg>Filters<span class="filter-count"></span></button>
+                    <div class="filters" id="list-filters">
+                        <label class="filter-field"><span class="filter-label">Context</span>
+                        <select id="list-filter-context">
+                            <option value="">All contexts</option>
+                            <option value="pro">Pro</option>
+                            <option value="perso">Perso</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Status</span>
+                        <select id="list-filter-status">
+                            <option value="">Active tasks</option>
+                            <option value="all">All statuses</option>
+                            <option value="backlog">Backlog</option>
+                            <option value="todo">To do</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="blocked">Blocked</option>
+                            <option value="done">Done</option>
+                            <option value="cancelled">Cancelled</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Priority</span>
+                        <select id="list-filter-priority">
+                            <option value="">All priorities</option>
+                            <option value="critical">Critical</option>
+                            <option value="high">High</option>
+                            <option value="medium">Medium</option>
+                            <option value="low">Low</option>
+                            <option value="someday">Someday</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Missing field</span>
+                        <select id="list-filter-missing">
+                            <option value="">Missing field…</option>
+                            <option value="due">No due date</option>
+                            <option value="project">No project</option>
+                            <option value="tags">No tags</option>
+                        </select></label>
+                        <label class="filter-field list-sort-field"><span class="filter-label">Sort</span>
+                        <select id="list-sort-select">
+                            <option value="">Default order</option>
+                            <option value="due_date:asc">Due date</option>
+                            <option value="priority:asc">Priority</option>
+                            <option value="status:asc">Status</option>
+                            <option value="title:asc">Title</option>
+                            <option value="id:desc">Newest first</option>
+                        </select></label>
+                    </div>
+                    <label class="search-field"><svg class="ico" aria-hidden="true"><use href="#i-search"/></svg><span class="sr-only">Search tasks</span>
+                    <input type="search" id="list-search" placeholder="Search, is:overdue, tag:meeting" autocomplete="off"></label>
+                    <button type="button" class="btn btn-primary-action" onclick="openNewTaskModal()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
                 </div>
                 <div class="list-meta">
                     <span id="list-count" class="list-count"></span>
-                    <a href="#" id="list-clear-filters" onclick="clearListFilters(); return false;" style="display:none;">Clear filters</a>
+                    <span id="list-chips" class="filter-chips"></span>
+                    <button type="button" class="btn-text" id="list-clear-filters" onclick="clearListFilters()" hidden>Clear filters</button>
                 </div>
-                <table class="table-view">
-                    <thead>
-                        <tr>
-                            <th class="col-select"><input type="checkbox" id="list-select-all" onclick="toggleSelectAll(this)"></th>
-                            <th class="sortable" data-sort="id">ID <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="title">Title <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="context">Context <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="status">Status <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="priority">Priority <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="due_date">Due Date <span class="sort-ind"></span></th>
-                            <th class="sortable" data-sort="project">Project <span class="sort-ind"></span></th>
-                            <th>Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody id="task-table-body"></tbody>
-                </table>
+                <div id="list-container" aria-live="polite">
+                    <table class="table-view" id="list-table">
+                        <thead>
+                            <tr>
+                                <th class="col-select"><input type="checkbox" id="list-select-all" onclick="toggleSelectAll(this)" aria-label="Select all tasks"></th>
+                                <th class="col-check"><span class="sr-only">Complete</span></th>
+                                <th class="sortable col-id" data-sort="id" tabindex="0" aria-sort="none">ID <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="title" tabindex="0" aria-sort="none">Title <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="context" tabindex="0" aria-sort="none">Context <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="status" tabindex="0" aria-sort="none">Status <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="priority" tabindex="0" aria-sort="none">Priority <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="due_date" tabindex="0" aria-sort="none">Due <span class="sort-ind"></span></th>
+                                <th class="sortable" data-sort="project" tabindex="0" aria-sort="none">Project <span class="sort-ind"></span></th>
+                            </tr>
+                        </thead>
+                        <tbody id="task-table-body"></tbody>
+                    </table>
+                    <div id="task-rows" class="task-rows"></div>
+                </div>
             </section>
 
             <!-- Review Mode -->
             <section id="view-review" style="display:none">
                 <div class="toolbar">
-                    <h2>Backlog Review</h2>
-                    <select id="review-filter-context">
-                        <option value="">All contexts</option>
-                        <option value="pro">Pro</option>
-                        <option value="perso">Perso</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                    <select id="review-filter-status">
-                        <option value="backlog">Backlog</option>
-                        <option value="todo">To Do</option>
-                        <option value="someday">All Someday</option>
-                        <option value="all_active">All active</option>
-                    </select>
-                    <select id="review-filter-age">
-                        <option value="">Any age</option>
-                        <option value="30">Older than 30 days</option>
-                        <option value="60">Older than 60 days</option>
-                        <option value="90">Older than 90 days</option>
-                        <option value="180">Older than 180 days</option>
-                    </select>
-                    <button class="btn btn-outline" onclick="restartReview()">Restart</button>
+                    <h2>Backlog review</h2>
+                    <div class="filters filters-inline">
+                        <label class="filter-field"><span class="filter-label">Context</span>
+                        <select id="review-filter-context">
+                            <option value="">All contexts</option>
+                            <option value="pro">Pro</option>
+                            <option value="perso">Perso</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Tasks</span>
+                        <select id="review-filter-status">
+                            <option value="backlog">Backlog</option>
+                            <option value="todo">To do</option>
+                            <option value="someday">All someday</option>
+                            <option value="all_active">All active</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Age</span>
+                        <select id="review-filter-age">
+                            <option value="">Any age</option>
+                            <option value="30">Older than 30 days</option>
+                            <option value="60">Older than 60 days</option>
+                            <option value="90">Older than 90 days</option>
+                            <option value="180">Older than 180 days</option>
+                        </select></label>
+                    </div>
+                    <button type="button" class="btn btn-outline" onclick="restartReview()">Restart</button>
                 </div>
                 <div id="review-empty" style="display:none;">
-                    <div class="review-empty-state">
+                    <div class="empty-state">
                         <h3>No tasks match this filter</h3>
-                        <p>Try a different context or age filter.</p>
+                        <p>Try another context or age.</p>
                     </div>
                 </div>
                 <div id="review-done" style="display:none;">
-                    <div class="review-done-state">
+                    <div class="empty-state">
                         <h3>Review complete</h3>
                         <p id="review-done-stats"></p>
-                        <button class="btn" onclick="restartReview()">Review another batch</button>
+                        <button type="button" class="btn" onclick="restartReview()">Review another batch</button>
                     </div>
                 </div>
                 <div id="review-card-area" style="display:none;">
                     <div class="review-progress">
-                        <div class="review-progress-text" id="review-progress-text"></div>
+                        <div class="review-progress-text" id="review-progress-text" aria-live="polite"></div>
                         <div class="review-progress-bar"><div class="review-progress-fill" id="review-progress-fill"></div></div>
                     </div>
                     <div class="review-card" id="review-card"></div>
-                    <div class="review-actions">
-                        <button class="review-action review-keep" onclick="reviewDecide('keep')">
-                            <span class="key">K</span> <span class="label">Keep (To Do)</span>
-                        </button>
-                        <button class="review-action review-someday" onclick="reviewDecide('someday')">
-                            <span class="key">S</span> <span class="label">Someday</span>
-                        </button>
-                        <button class="review-action review-snooze" onclick="reviewDecide('snooze')">
-                            <span class="key">Z</span> <span class="label">Snooze 30d</span>
-                        </button>
-                        <button class="review-action review-dismiss" onclick="reviewDecide('dismiss')">
-                            <span class="key">D</span> <span class="label">Dismiss</span>
-                        </button>
-                        <button class="review-action review-act-done" onclick="reviewDecide('done')">
-                            <span class="key">X</span> <span class="label">Done</span>
-                        </button>
-                        <button class="review-action review-skip" onclick="reviewDecide('skip')">
-                            <span class="key">→</span> <span class="label">Skip</span>
-                        </button>
-                        <button class="review-action review-edit" onclick="reviewDecide('edit')">
-                            <span class="key">E</span> <span class="label">Edit</span>
-                        </button>
+                    <div class="review-actions" id="review-actions">
+                        <button type="button" class="review-action review-keep" onclick="reviewDecide('keep')"><kbd>K</kbd><span class="label">Keep (to do)</span></button>
+                        <button type="button" class="review-action review-someday" onclick="reviewDecide('someday')"><kbd>S</kbd><span class="label">Someday</span></button>
+                        <button type="button" class="review-action review-snooze" onclick="reviewDecide('snooze')"><kbd>Z</kbd><span class="label">Snooze 30 days</span></button>
+                        <button type="button" class="review-action review-dismiss" onclick="reviewDecide('dismiss')"><kbd>D</kbd><span class="label">Dismiss</span></button>
+                        <button type="button" class="review-action review-act-done" onclick="reviewDecide('done')"><kbd>X</kbd><span class="label">Done</span></button>
                     </div>
-                    <div class="review-hint">
-                        Keys: <kbd>K</kbd> keep · <kbd>S</kbd> someday · <kbd>Z</kbd> snooze · <kbd>D</kbd> dismiss · <kbd>X</kbd> done · <kbd>→</kbd> skip · <kbd>E</kbd> edit · <kbd>U</kbd> undo · <kbd>Esc</kbd> exit
+                    <div class="review-secondary">
+                        <button type="button" class="btn-text" onclick="reviewDecide('skip')"><kbd>→</kbd> Skip</button>
+                        <button type="button" class="btn-text" onclick="reviewDecide('edit')"><kbd>E</kbd> Edit</button>
+                        <button type="button" class="btn-text" id="review-undo-btn" onclick="reviewUndo()" disabled><kbd>U</kbd> Undo</button>
+                        <button type="button" class="btn-text" onclick="navigateTo(previousView && previousView !== 'review' ? previousView : 'stats')"><kbd>Esc</kbd> Exit</button>
                     </div>
                 </div>
             </section>
 
             <!-- Projects View -->
             <section id="view-projects" style="display:none">
-                <div class="toolbar">
+                <div class="toolbar" id="projects-toolbar">
                     <h2 id="projects-heading">Projects</h2>
-                    <select id="projects-filter-context">
-                        <option value="">All contexts</option>
-                        <option value="pro">Pro</option>
-                        <option value="perso">Perso</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                    <select id="projects-filter-status">
-                        <option value="">All statuses</option>
-                        <option value="active">Active</option>
-                        <option value="on_hold">On Hold</option>
-                        <option value="sustainment">Sustainment</option>
-                        <option value="completed">Completed</option>
-                        <option value="archived">Archived</option>
-                    </select>
-                    <button class="btn" onclick="openNewProjectModal()">+ New Project</button>
+                    <div class="filters filters-inline">
+                        <label class="filter-field"><span class="filter-label">Context</span>
+                        <select id="projects-filter-context">
+                            <option value="">All contexts</option>
+                            <option value="pro">Pro</option>
+                            <option value="perso">Perso</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
+                        </select></label>
+                        <label class="filter-field"><span class="filter-label">Status</span>
+                        <select id="projects-filter-status">
+                            <option value="">All statuses</option>
+                            <option value="active">Active</option>
+                            <option value="on_hold">On hold</option>
+                            <option value="sustainment">Sustainment</option>
+                            <option value="completed">Completed</option>
+                            <option value="archived">Archived</option>
+                        </select></label>
+                    </div>
+                    <button type="button" class="btn btn-primary-action" onclick="openNewProjectModal()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>New project</button>
                 </div>
-                <div id="projects-list"></div>
+                <div id="projects-list" aria-live="polite"></div>
                 <!-- Project Kanban (drill-down) -->
                 <div id="project-kanban" style="display:none">
                     <div class="toolbar">
-                        <button class="btn btn-outline" onclick="closeProjectKanban()">&larr; Back to Projects</button>
+                        <button type="button" class="btn btn-outline" onclick="closeProjectKanban()"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg>Projects</button>
                         <h2 id="project-kanban-title"></h2>
-                        <button class="btn" onclick="openNewTaskInProject()">+ New Task</button>
-                        <button class="btn btn-outline" onclick="openEditProjectModal(currentProjectId)">Edit Project</button>
+                        <button type="button" class="btn btn-outline" onclick="openEditProjectModal(currentProjectId)">Edit project</button>
+                        <button type="button" class="btn btn-primary-action" onclick="openNewTaskInProject()"><svg class="ico" aria-hidden="true"><use href="#i-plus"/></svg>New task</button>
                     </div>
                     <div class="board" id="project-kanban-board"></div>
                 </div>
@@ -263,9 +347,9 @@
             <section id="view-inbox" style="display:none">
                 <div class="toolbar">
                     <h2>Inbox</h2>
-                    <button class="btn btn-outline" onclick="reprocessInbox()">Reprocess Failed</button>
+                    <button type="button" class="btn btn-outline" onclick="reprocessInbox(this)">Retry failed</button>
                 </div>
-                <div id="inbox-list"></div>
+                <div id="inbox-list" aria-live="polite"></div>
             </section>
 
             <!-- Stats View -->
@@ -273,8 +357,9 @@
                 <div class="toolbar">
                     <h2>Dashboard</h2>
                 </div>
-                <div id="stats-focus"></div>
                 <div class="stats-grid" id="stats-grid"></div>
+                <div class="stats-quiet" id="stats-quiet"></div>
+                <div id="stats-focus"></div>
                 <div id="stats-charts"></div>
                 <div id="stats-details"></div>
                 <div id="stats-activity"></div>
@@ -285,296 +370,314 @@
                 <div class="toolbar">
                     <h2>Calendar</h2>
                     <div class="cal-nav">
-                        <button class="btn btn-sm btn-outline" onclick="calShift(-1)" title="Previous month">‹</button>
-                        <span id="cal-month-label" class="cal-month-label"></span>
-                        <button class="btn btn-sm btn-outline" onclick="calShift(1)" title="Next month">›</button>
-                        <button class="btn btn-sm btn-outline" onclick="calToday()">Today</button>
+                        <button type="button" class="btn btn-sm btn-outline icon-only" onclick="calShift(-1)" aria-label="Previous month"><svg class="ico" aria-hidden="true"><use href="#i-back"/></svg></button>
+                        <span id="cal-month-label" class="cal-month-label" aria-live="polite"></span>
+                        <button type="button" class="btn btn-sm btn-outline icon-only" onclick="calShift(1)" aria-label="Next month"><svg class="ico" aria-hidden="true"><use href="#i-next"/></svg></button>
+                        <button type="button" class="btn btn-sm btn-outline" onclick="calToday()">Today</button>
                     </div>
                 </div>
                 <div id="calendar-grid" class="calendar-grid"></div>
+                <div id="cal-day-panel" class="cal-day-panel" aria-live="polite"></div>
             </section>
 
             <!-- Telegram Feed View -->
             <section id="view-telegram" style="display:none">
                 <div class="toolbar">
-                    <h2>Telegram Feed</h2>
-                    <button class="btn btn-outline" onclick="loadTelegramFeed()">Refresh</button>
+                    <h2>Telegram feed</h2>
+                    <button type="button" class="btn btn-outline" onclick="loadTelegramFeed()"><svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg>Refresh</button>
                 </div>
-                <div id="telegram-list"></div>
+                <div id="telegram-list" aria-live="polite"></div>
             </section>
 
             <!-- Export View -->
             <section id="view-export" style="display:none">
                 <div class="toolbar">
-                    <h2>Export for Claude Review</h2>
-                    <button class="btn" onclick="generateExport()">Generate Summary</button>
-                    <button class="btn btn-outline" onclick="copyExport()">Copy to Clipboard</button>
-                    <button class="btn btn-outline" onclick="downloadExport()">Download</button>
-                    <button class="btn btn-outline" onclick="downloadVaultZip()" title="One Markdown file per task/project with YAML frontmatter, for Obsidian / grep / git">⬇ Markdown vault (.zip)</button>
+                    <h2>Export for Claude review</h2>
+                    <button type="button" class="btn" onclick="generateExport(this)">Generate summary</button>
+                    <button type="button" class="btn btn-outline" id="export-copy-btn" onclick="copyExport()" disabled>Copy</button>
+                    <button type="button" class="btn btn-outline" id="export-download-btn" onclick="downloadExport()" disabled>Download</button>
+                    <button type="button" class="btn btn-outline" onclick="downloadVaultZip()" title="One Markdown file per task and project, with YAML frontmatter, for Obsidian, grep or git"><svg class="ico" aria-hidden="true"><use href="#i-export"/></svg>Markdown vault (.zip)</button>
                 </div>
-                <pre class="export-preview" id="export-preview">Click "Generate Summary" to create a review export.</pre>
+                <pre class="export-preview" id="export-preview">Generate a summary to see it here.</pre>
             </section>
         </main>
     </div>
 
     <!-- Bulk action bar -->
-    <div class="bulk-bar" id="bulk-bar">
+    <div class="bulk-bar" id="bulk-bar" role="region" aria-label="Bulk actions">
         <span class="bulk-count" id="bulk-count">0 selected</span>
-        <button class="btn btn-sm btn-success" onclick="bulkMarkDone()">Done</button>
-        <select class="bulk-select" id="bulk-status" onchange="bulkSetStatus(this.value); this.value='';">
-            <option value="">Set status...</option>
+        <button type="button" class="btn btn-sm" onclick="bulkMarkDone()"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Done</button>
+        <select class="bulk-select" id="bulk-status" onchange="bulkSetStatus(this.value); this.value='';" aria-label="Set status">
+            <option value="">Set status…</option>
             <option value="backlog">Backlog</option>
-            <option value="todo">To Do</option>
-            <option value="in_progress">In Progress</option>
+            <option value="todo">To do</option>
+            <option value="in_progress">In progress</option>
             <option value="blocked">Blocked</option>
             <option value="cancelled">Cancelled</option>
         </select>
-        <select class="bulk-select" id="bulk-priority" onchange="bulkSetPriority(this.value); this.value='';">
-            <option value="">Set priority...</option>
+        <select class="bulk-select" id="bulk-priority" onchange="bulkSetPriority(this.value); this.value='';" aria-label="Set priority">
+            <option value="">Set priority…</option>
             <option value="critical">Critical</option>
             <option value="high">High</option>
             <option value="medium">Medium</option>
             <option value="low">Low</option>
             <option value="someday">Someday</option>
         </select>
-        <select class="bulk-select" id="bulk-project" onchange="bulkSetProject(this.value); this.value='';">
-            <option value="">Set project...</option>
+        <select class="bulk-select" id="bulk-project" onchange="bulkSetProject(this.value); this.value='';" aria-label="Set project">
+            <option value="">Set project…</option>
             <option value="__none__">None</option>
         </select>
-        <button class="btn btn-sm btn-danger" onclick="bulkCancel()">Cancel tasks</button>
-        <button class="btn btn-sm btn-outline" onclick="clearSelection()">Clear</button>
+        <button type="button" class="btn-text danger" onclick="bulkCancel()">Cancel tasks</button>
+        <button type="button" class="btn-text" onclick="clearSelection()">Clear</button>
     </div>
 
-    <!-- Task Modal -->
-    <div class="modal-overlay" id="task-modal">
-        <div class="modal">
-            <h3 id="modal-title">New Task</h3>
-            <input type="hidden" id="task-edit-id">
-            <div class="form-group">
-                <label>Title</label>
-                <input type="text" id="task-title" placeholder="Task title">
-            </div>
-            <div class="form-group">
-                <label>Description</label>
-                <textarea id="task-description" placeholder="Optional details"></textarea>
-            </div>
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                <div class="form-group">
-                    <label>Context</label>
-                    <select id="task-context">
-                        <option value="perso">Perso</option>
-                        <option value="pro">Pro</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>Priority</label>
-                    <select id="task-priority">
-                        <option value="medium">Medium</option>
-                        <option value="critical">Critical</option>
-                        <option value="high">High</option>
-                        <option value="low">Low</option>
-                        <option value="someday">Someday</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>Status</label>
-                    <select id="task-status">
-                        <option value="backlog">Backlog</option>
-                        <option value="todo">To Do</option>
-                        <option value="in_progress">In Progress</option>
-                        <option value="blocked">Blocked</option>
-                        <option value="done">Done</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>Due Date</label>
-                    <input type="date" id="task-due-date">
-                </div>
-                <div class="form-group">
-                    <label>Project</label>
-                    <select id="task-project"><option value="">None</option></select>
-                </div>
-                <div class="form-group">
-                    <label>Assigned To</label>
-                    <input type="text" id="task-assigned" placeholder="e.g. Alex">
-                </div>
-                <div class="form-group">
-                    <label>Recurrence</label>
-                    <div style="display:flex; gap:6px; align-items:center;">
-                        <select id="task-recurrence" style="flex:1;">
-                            <option value="">None</option>
-                            <option value="daily">Daily</option>
-                            <option value="weekly">Weekly</option>
-                            <option value="monthly">Monthly</option>
-                            <option value="yearly">Yearly</option>
+    <!-- Task dialog -->
+    <dialog class="modal modal-task" id="task-modal" aria-labelledby="modal-title">
+        <form class="modal-frame" onsubmit="event.preventDefault()">
+            <header class="modal-head">
+                <span id="modal-title" class="modal-kicker">New task</span>
+                <button type="button" class="icon-btn" onclick="closeModal()" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <div class="modal-body" id="task-modal-body">
+                <input type="hidden" id="task-edit-id">
+                <label class="sr-only" for="task-title">Title</label>
+                <input type="text" id="task-title" class="title-input" placeholder="Task title" autocomplete="off" aria-describedby="task-title-error">
+                <div class="field-error" id="task-title-error" hidden>Give the task a title.</div>
+                <label class="sr-only" for="task-description">Description</label>
+                <textarea id="task-description" class="desc-input" placeholder="Add details" rows="2"></textarea>
+                <div class="field-grid">
+                    <div class="form-group">
+                        <label for="task-context">Context</label>
+                        <select id="task-context">
+                            <option value="perso">Perso</option>
+                            <option value="pro">Pro</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
                         </select>
-                        <span style="color:var(--text-muted); font-size:12px;">every</span>
-                        <input type="number" id="task-recurrence-interval" min="1" max="365" placeholder="1" title="Interval - e.g. 6 with weekly = every 6 weeks" style="width:70px;">
+                    </div>
+                    <div class="form-group">
+                        <label for="task-priority">Priority</label>
+                        <select id="task-priority">
+                            <option value="critical">Critical</option>
+                            <option value="high">High</option>
+                            <option value="medium">Medium</option>
+                            <option value="low">Low</option>
+                            <option value="someday">Someday</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="task-status">Status</label>
+                        <select id="task-status">
+                            <option value="backlog">Backlog</option>
+                            <option value="todo">To do</option>
+                            <option value="in_progress">In progress</option>
+                            <option value="blocked">Blocked</option>
+                            <option value="done">Done</option>
+                            <option value="cancelled">Cancelled</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="task-due-date">Due date</label>
+                        <input type="date" id="task-due-date">
+                    </div>
+                    <div class="form-group">
+                        <label for="task-project">Project</label>
+                        <select id="task-project"><option value="">None</option></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="task-assigned">Assigned to</label>
+                        <input type="text" id="task-assigned" placeholder="e.g. Alex" autocomplete="off">
+                    </div>
+                    <div class="form-group">
+                        <label for="task-recurrence">Repeats</label>
+                        <div class="recur-row">
+                            <select id="task-recurrence" onchange="syncRecurrenceUI()">
+                                <option value="">Never</option>
+                                <option value="daily">Daily</option>
+                                <option value="weekly">Weekly</option>
+                                <option value="monthly">Monthly</option>
+                                <option value="yearly">Yearly</option>
+                            </select>
+                            <span class="recur-every" id="recur-every" hidden>
+                                <label for="task-recurrence-interval">every</label>
+                                <input type="number" id="task-recurrence-interval" min="1" max="365" placeholder="1" oninput="syncRecurrenceUI()">
+                                <span id="recur-unit">weeks</span>
+                            </span>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="task-tags">Tags</label>
+                        <input type="text" id="task-tags" placeholder="travel, booking" autocomplete="off">
+                    </div>
+                </div>
+                <!-- Snooze (only when editing) -->
+                <div id="task-snooze-row" class="snooze-buttons" style="display:none">
+                    <span class="snooze-label">Snooze</span>
+                    <button type="button" class="chip-btn" onclick="snoozeTaskModal(1)">1 day</button>
+                    <button type="button" class="chip-btn" onclick="snoozeTaskModal(3)">3 days</button>
+                    <button type="button" class="chip-btn" onclick="snoozeTaskModal(7)">1 week</button>
+                    <button type="button" class="chip-btn" onclick="snoozeTaskModal(14)">2 weeks</button>
+                    <button type="button" class="chip-btn" onclick="snoozeTaskModal(30)">1 month</button>
+                </div>
+                <!-- Notes (only when editing) -->
+                <section id="task-notes-section" class="modal-section" style="display:none">
+                    <h4>Notes</h4>
+                    <div id="task-notes-list"></div>
+                    <div class="inline-add">
+                        <label class="sr-only" for="task-note-input">Add a note</label>
+                        <input type="text" id="task-note-input" placeholder="Add a note…" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();addNote();}">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="addNote()">Add</button>
+                    </div>
+                </section>
+                <!-- Links / dependencies (only when editing) -->
+                <section id="task-links-section" class="modal-section" style="display:none">
+                    <h4>Links and dependencies</h4>
+                    <div id="task-links-list"></div>
+                    <div class="inline-add">
+                        <label class="sr-only" for="task-link-type">Link type</label>
+                        <select id="task-link-type">
+                            <option value="blocks">blocks</option>
+                            <option value="related">related to</option>
+                            <option value="duplicate">duplicate of</option>
+                        </select>
+                        <label class="sr-only" for="task-link-target">Task number</label>
+                        <input type="number" id="task-link-target" placeholder="task #" min="1" onkeydown="if(event.key==='Enter'){event.preventDefault();addLink();}">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="addLink()">Link</button>
+                    </div>
+                </section>
+            </div>
+            <footer class="form-actions">
+                <button type="button" class="btn-text danger" id="modal-delete-btn" onclick="cancelTaskFromModal()" hidden>Cancel task</button>
+                <span class="spacer"></span>
+                <button type="button" class="btn btn-outline" onclick="closeModal()">Close</button>
+                <button type="button" class="btn" id="task-save-btn" onclick="saveTask()">Save <kbd class="kbd-hint">⌘↵</kbd></button>
+            </footer>
+        </form>
+    </dialog>
+
+    <!-- Project dialog -->
+    <dialog class="modal" id="project-modal" aria-labelledby="project-modal-title">
+        <form class="modal-frame" onsubmit="event.preventDefault()">
+            <header class="modal-head">
+                <span id="project-modal-title" class="modal-kicker">New project</span>
+                <button type="button" class="icon-btn" onclick="closeProjectModal()" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <div class="modal-body">
+                <input type="hidden" id="project-edit-id">
+                <label class="sr-only" for="project-name">Name</label>
+                <input type="text" id="project-name" class="title-input" placeholder="Project name" autocomplete="off" aria-describedby="project-name-error">
+                <div class="field-error" id="project-name-error" hidden>Give the project a name.</div>
+                <label class="sr-only" for="project-description">Description</label>
+                <textarea id="project-description" class="desc-input" placeholder="Add a description" rows="2"></textarea>
+                <div class="field-grid">
+                    <div class="form-group">
+                        <label for="project-context">Context</label>
+                        <select id="project-context">
+                            <option value="perso">Perso</option>
+                            <option value="pro">Pro</option>
+                            <option value="family">Family</option>
+                            <option value="community">Community</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="project-status">Status</label>
+                        <select id="project-status">
+                            <option value="active">Active</option>
+                            <option value="on_hold">On hold</option>
+                            <option value="sustainment">Sustainment</option>
+                            <option value="completed">Completed</option>
+                            <option value="archived">Archived</option>
+                        </select>
+                    </div>
+                </div>
+                <!-- Project notes (only when editing) -->
+                <section id="project-notes-section" class="modal-section" style="display:none">
+                    <h4>Notes</h4>
+                    <div id="project-notes-list"></div>
+                    <div class="inline-add">
+                        <label class="sr-only" for="project-note-input">Add a note</label>
+                        <input type="text" id="project-note-input" placeholder="Add a note…" onkeydown="if(event.key==='Enter'&&!event.isComposing){event.preventDefault();addProjectNote();}">
+                        <button type="button" class="btn btn-sm btn-outline" onclick="addProjectNote()">Add</button>
+                    </div>
+                </section>
+            </div>
+            <footer class="form-actions">
+                <span class="spacer"></span>
+                <button type="button" class="btn btn-outline" onclick="closeProjectModal()">Close</button>
+                <button type="button" class="btn" id="project-save-btn" onclick="saveProject()">Save</button>
+            </footer>
+        </form>
+    </dialog>
+
+    <!-- Shortcuts help -->
+    <dialog class="modal modal-shortcuts" id="shortcuts-modal" aria-labelledby="shortcuts-title">
+        <div class="modal-frame">
+            <header class="modal-head">
+                <span id="shortcuts-title" class="modal-kicker">Keyboard shortcuts and search syntax</span>
+                <button type="button" class="icon-btn" onclick="closeShortcutsHelp()" aria-label="Close"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </header>
+            <div class="modal-body">
+                <div class="shortcut-grid">
+                    <div class="shortcut-section">
+                        <h4>Navigation</h4>
+                        <div class="shortcut-row"><kbd>1</kbd><span>Dashboard</span></div>
+                        <div class="shortcut-row"><kbd>2</kbd><span>Board</span></div>
+                        <div class="shortcut-row"><kbd>3</kbd><span>List</span></div>
+                        <div class="shortcut-row"><kbd>4</kbd><span>Review</span></div>
+                        <div class="shortcut-row"><kbd>5</kbd><span>Projects</span></div>
+                        <div class="shortcut-row"><kbd>/</kbd><span>Search</span></div>
+                    </div>
+                    <div class="shortcut-section">
+                        <h4>Tasks</h4>
+                        <div class="shortcut-row"><kbd>n</kbd><span>New task</span></div>
+                        <div class="shortcut-row"><kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd><span>Move between cards</span></div>
+                        <div class="shortcut-row"><kbd>Enter</kbd><span>Open the focused task</span></div>
+                        <div class="shortcut-row"><kbd>x</kbd><span>Complete the focused task</span></div>
+                        <div class="shortcut-row"><kbd>⌘</kbd><kbd>Enter</kbd><span>Save the dialog</span></div>
+                        <div class="shortcut-row"><kbd>⌘</kbd><kbd>Z</kbd><span>Undo</span></div>
+                        <div class="shortcut-row"><kbd>Esc</kbd><span>Close</span></div>
+                    </div>
+                    <div class="shortcut-section">
+                        <h4>Review mode</h4>
+                        <div class="shortcut-row"><kbd>K</kbd><span>Keep (to do)</span></div>
+                        <div class="shortcut-row"><kbd>S</kbd><span>Someday</span></div>
+                        <div class="shortcut-row"><kbd>Z</kbd><span>Snooze 30 days</span></div>
+                        <div class="shortcut-row"><kbd>D</kbd><span>Dismiss</span></div>
+                        <div class="shortcut-row"><kbd>X</kbd><span>Done</span></div>
+                        <div class="shortcut-row"><kbd>→</kbd><span>Skip</span></div>
+                        <div class="shortcut-row"><kbd>E</kbd><span>Edit</span></div>
+                        <div class="shortcut-row"><kbd>U</kbd><span>Undo</span></div>
+                        <div class="shortcut-row"><kbd>Esc</kbd><span>Exit review</span></div>
+                    </div>
+                    <div class="shortcut-section">
+                        <h4>Search syntax</h4>
+                        <div class="shortcut-row"><code>#123</code><span>Task by number</span></div>
+                        <div class="shortcut-row"><code>is:overdue</code><span>Overdue tasks</span></div>
+                        <div class="shortcut-row"><code>is:recurring</code><span>Recurring tasks</span></div>
+                        <div class="shortcut-row"><code>is:no-due</code><span>No due date</span></div>
+                        <div class="shortcut-row"><code>priority:high</code><span>By priority</span></div>
+                        <div class="shortcut-row"><code>status:blocked</code><span>By status</span></div>
+                        <div class="shortcut-row"><code>context:pro</code><span>By context</span></div>
+                        <div class="shortcut-row"><code>tag:meeting</code><span>By tag</span></div>
+                        <div class="shortcut-row"><code>project:garden</code><span>By project</span></div>
                     </div>
                 </div>
             </div>
-            <div class="form-group">
-                <label>Tags (comma-separated)</label>
-                <input type="text" id="task-tags" placeholder="e.g. travel, booking">
-            </div>
-            <!-- Snooze (only visible when editing) -->
-            <div id="task-snooze-row" style="display:none; margin-bottom:12px;">
-                <div class="snooze-buttons">
-                    <span class="snooze-label">Snooze:</span>
-                    <button type="button" class="btn btn-sm btn-outline" onclick="snoozeTaskModal(1)">1d</button>
-                    <button type="button" class="btn btn-sm btn-outline" onclick="snoozeTaskModal(3)">3d</button>
-                    <button type="button" class="btn btn-sm btn-outline" onclick="snoozeTaskModal(7)">1w</button>
-                    <button type="button" class="btn btn-sm btn-outline" onclick="snoozeTaskModal(14)">2w</button>
-                    <button type="button" class="btn btn-sm btn-outline" onclick="snoozeTaskModal(30)">1m</button>
-                </div>
-            </div>
-
-            <!-- Notes Section (only visible when editing) -->
-            <div id="task-notes-section" style="display:none">
-                <div class="form-group" style="margin-bottom:8px;">
-                    <label>Notes</label>
-                </div>
-                <div id="task-notes-list"></div>
-                <div style="display:flex; gap:8px; margin-bottom:14px;">
-                    <input type="text" id="task-note-input" placeholder="Add a note..." style="flex:1; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 12px; border-radius:var(--radius); font-size:13px;">
-                    <button class="btn btn-sm" onclick="addNote()">Add</button>
-                </div>
-            </div>
-
-            <!-- Links / Dependencies (only visible when editing) -->
-            <div id="task-links-section" style="display:none">
-                <div class="form-group" style="margin-bottom:8px;">
-                    <label>Links &amp; dependencies</label>
-                </div>
-                <div id="task-links-list"></div>
-                <div style="display:flex; gap:8px; margin-bottom:14px;">
-                    <select id="task-link-type" style="background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px; border-radius:var(--radius); font-size:13px;">
-                        <option value="blocks">blocks</option>
-                        <option value="related">related to</option>
-                        <option value="duplicate">duplicate of</option>
-                    </select>
-                    <input type="number" id="task-link-target" placeholder="task #id" min="1" style="width:110px; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 12px; border-radius:var(--radius); font-size:13px;">
-                    <button class="btn btn-sm" onclick="addLink()">Link</button>
-                </div>
-            </div>
-
-            <div class="form-actions">
-                <button class="btn btn-danger" id="modal-delete-btn" onclick="deleteTask(document.getElementById('task-edit-id').value)" style="display:none; margin-right:auto;">Delete</button>
-                <button class="btn btn-outline" onclick="closeModal()">Cancel</button>
-                <button class="btn" onclick="saveTask()">Save (Cmd+Enter)</button>
-            </div>
         </div>
-    </div>
+    </dialog>
 
-    <!-- Project Modal -->
-    <div class="modal-overlay" id="project-modal">
-        <div class="modal">
-            <h3 id="project-modal-title">New Project</h3>
-            <input type="hidden" id="project-edit-id">
-            <div class="form-group">
-                <label>Name</label>
-                <input type="text" id="project-name" placeholder="Project name">
-            </div>
-            <div class="form-group">
-                <label>Description</label>
-                <textarea id="project-description" placeholder="Optional description"></textarea>
-            </div>
-            <div style="display:grid; grid-template-columns: 1fr 1fr; gap: 12px;">
-                <div class="form-group">
-                    <label>Context</label>
-                    <select id="project-context">
-                        <option value="perso">Perso</option>
-                        <option value="pro">Pro</option>
-                        <option value="family">Family</option>
-                        <option value="community">Community</option>
-                    </select>
-                </div>
-                <div class="form-group">
-                    <label>Status</label>
-                    <select id="project-status">
-                        <option value="active">Active</option>
-                        <option value="on_hold">On Hold</option>
-                        <option value="sustainment">Sustainment</option>
-                        <option value="completed">Completed</option>
-                        <option value="archived">Archived</option>
-                    </select>
-                </div>
-            </div>
-            <!-- Project Notes (only visible when editing) -->
-            <div id="project-notes-section" style="display:none">
-                <div class="form-group" style="margin-bottom:8px;">
-                    <label>Notes</label>
-                </div>
-                <div id="project-notes-list"></div>
-                <div style="display:flex; gap:8px; margin-bottom:14px;">
-                    <input type="text" id="project-note-input" placeholder="Add a note..." style="flex:1; background:var(--bg); border:1px solid var(--border); color:var(--text); padding:8px 12px; border-radius:var(--radius); font-size:13px;">
-                    <button class="btn btn-sm" onclick="addProjectNote()">Add</button>
-                </div>
-            </div>
-            <div class="form-actions">
-                <button class="btn btn-outline" onclick="closeProjectModal()">Cancel</button>
-                <button class="btn" onclick="saveProject()">Save</button>
-            </div>
-        </div>
-    </div>
-
-    <!-- Shortcuts help overlay -->
-    <div class="modal-overlay" id="shortcuts-modal">
-        <div class="modal modal-shortcuts">
-            <h3>Keyboard Shortcuts</h3>
-            <div class="shortcut-grid">
-                <div class="shortcut-section">
-                    <h4>Navigation</h4>
-                    <div class="shortcut-row"><kbd>1</kbd><span>Dashboard</span></div>
-                    <div class="shortcut-row"><kbd>2</kbd><span>Board</span></div>
-                    <div class="shortcut-row"><kbd>3</kbd><span>List</span></div>
-                    <div class="shortcut-row"><kbd>4</kbd><span>Review</span></div>
-                    <div class="shortcut-row"><kbd>5</kbd><span>Projects</span></div>
-                    <div class="shortcut-row"><kbd>/</kbd><span>Focus search</span></div>
-                </div>
-                <div class="shortcut-section">
-                    <h4>Actions</h4>
-                    <div class="shortcut-row"><kbd>n</kbd><span>New task</span></div>
-                    <div class="shortcut-row"><kbd>?</kbd><span>This help</span></div>
-                    <div class="shortcut-row"><kbd>Esc</kbd><span>Close modal</span></div>
-                    <div class="shortcut-row"><kbd>Cmd</kbd>+<kbd>Enter</kbd><span>Save modal</span></div>
-                </div>
-                <div class="shortcut-section">
-                    <h4>Review mode</h4>
-                    <div class="shortcut-row"><kbd>K</kbd><span>Keep (To Do)</span></div>
-                    <div class="shortcut-row"><kbd>S</kbd><span>Someday</span></div>
-                    <div class="shortcut-row"><kbd>Z</kbd><span>Snooze 30d</span></div>
-                    <div class="shortcut-row"><kbd>D</kbd><span>Dismiss</span></div>
-                    <div class="shortcut-row"><kbd>X</kbd><span>Done</span></div>
-                    <div class="shortcut-row"><kbd>&rarr;</kbd><span>Skip</span></div>
-                    <div class="shortcut-row"><kbd>E</kbd><span>Edit</span></div>
-                    <div class="shortcut-row"><kbd>U</kbd><span>Undo</span></div>
-                </div>
-                <div class="shortcut-section">
-                    <h4>Search syntax</h4>
-                    <div class="shortcut-row"><code>#123</code><span>Jump to ID</span></div>
-                    <div class="shortcut-row"><code>is:overdue</code><span>Overdue tasks</span></div>
-                    <div class="shortcut-row"><code>priority:high</code><span>By priority</span></div>
-                    <div class="shortcut-row"><code>tag:meeting</code><span>By tag</span></div>
-                    <div class="shortcut-row"><code>project:garden</code><span>By project</span></div>
-                </div>
-            </div>
-            <div class="form-actions">
-                <button class="btn btn-outline" onclick="closeShortcutsHelp()">Close</button>
-            </div>
-        </div>
-    </div>
+    <!-- Card menu (one shared popover) -->
+    <div class="card-menu" id="card-menu" role="menu" hidden></div>
 
     <!-- Toast notification -->
-    <div class="toast" id="toast">
+    <div class="toast" id="toast" role="status" aria-live="polite">
         <span id="toast-msg"></span>
-        <a href="#" id="toast-undo" class="toast-undo" onclick="performUndo(); return false;" style="display:none;">Undo</a>
+        <button type="button" id="toast-action" class="toast-action" hidden>Undo</button>
+        <button type="button" id="toast-close" class="toast-close" aria-label="Dismiss" onclick="hideToast()" hidden><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
     </div>
 
-    <script src="/static/app.js?v=9"></script>
-    <script src="/static/offline-store.js?v=6"></script>
+    <script src="/static/app.js?v=10"></script>
+    <script src="/static/offline-store.js?v=7"></script>
     <script>
     if ('serviceWorker' in navigator) {
         navigator.serviceWorker.register('/service-worker.js', { scope: '/' })

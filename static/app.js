@@ -7,8 +7,8 @@ const RECURRENCE_UNIT_PLURAL = { daily: 'days', weekly: 'weeks', monthly: 'month
 
 const STATUS_LABELS = {
     backlog: 'Backlog',
-    todo: 'To Do',
-    in_progress: 'In Progress',
+    todo: 'To do',
+    in_progress: 'In progress',
     blocked: 'Blocked',
     done: 'Done',
     cancelled: 'Cancelled',
@@ -18,7 +18,7 @@ const PRIORITY_LABELS = {
     critical: 'Critical', high: 'High', medium: 'Medium', low: 'Low', someday: 'Someday',
 };
 
-const VALID_VIEWS = ['stats', 'board', 'list', 'review', 'projects', 'inbox', 'export'];
+const VALID_VIEWS = ['stats', 'board', 'list', 'review', 'projects', 'inbox', 'export', 'calendar', 'telegram'];
 
 function formatRecurrence(recurrence, interval) {
     if (!recurrence) return '';
@@ -26,17 +26,49 @@ function formatRecurrence(recurrence, interval) {
     return `every ${interval} ${RECURRENCE_UNIT_PLURAL[recurrence] || recurrence}`;
 }
 
-function todayStr() {
-    return new Date().toISOString().split('T')[0];
+// Dates: always the local calendar day. toISOString() is UTC, which east of Greenwich is
+// still "yesterday" between midnight and 1 am (2 am in summer).
+function localYmd(d) {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
+function todayStr() { return localYmd(new Date()); }
+function daysAgoStr(days) { const d = new Date(); d.setDate(d.getDate() - days); return localYmd(d); }
+function daysFromNowStr(days) { const d = new Date(); d.setDate(d.getDate() + days); return localYmd(d); }
+function parseYmd(s) { const [y, m, d] = String(s).slice(0, 10).split('-').map(Number); return new Date(y, m - 1, d); }
+// Calendar days from today to a YYYY-MM-DD date (negative = in the past)
+function dayDiff(ymd) { return Math.round((parseYmd(ymd) - parseYmd(todayStr())) / 86400000); }
 
-function daysAgoStr(days) {
-    return new Date(Date.now() - days * 86400000).toISOString().split('T')[0];
-}
+const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const WEEKDAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
-function daysFromNowStr(days) {
-    return new Date(Date.now() + days * 86400000).toISOString().split('T')[0];
+function fullDate(ymd) {
+    const d = parseYmd(ymd);
+    return `${WEEKDAY_SHORT[d.getDay()]} ${d.getDate()} ${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
 }
+function shortDate(ymd) {
+    const d = parseYmd(ymd);
+    const s = `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
+    return d.getFullYear() === new Date().getFullYear() ? s : `${s}, ${d.getFullYear()}`;
+}
+// Due dates read relative within a week ("Tomorrow", "Fri", "2 days late"), short beyond ("Dec 18").
+function fmtDue(ymd, finished = false) {
+    if (!ymd) return null;
+    const n = dayDiff(ymd);
+    let text, cls = '';
+    if (n < 0 && !finished) { text = n === -1 ? '1 day late' : `${-n} days late`; cls = 'late'; }
+    else if (n === 0) { text = 'Today'; cls = finished ? '' : 'soon'; }
+    else if (n === 1) text = 'Tomorrow';
+    else if (n === -1) text = 'Yesterday';
+    else if (n > 1 && n <= 6) text = WEEKDAY_SHORT[parseYmd(ymd).getDay()];
+    else text = shortDate(ymd);
+    return { text, cls, title: fullDate(ymd) };
+}
+function dueHtml(ymd, finished = false, extraClass = '') {
+    const f = fmtDue(ymd, finished);
+    if (!f) return '';
+    return `<span class="due ${f.cls} ${extraClass}" title="${f.title}">${f.text}</span>`;
+}
+function plural(n, word, many) { return `${n} ${n === 1 ? word : (many || word + 's')}`; }
 
 function daysSince(dateStr) {
     if (!dateStr) return 0;
@@ -52,14 +84,21 @@ function formatAge(dateStr) {
     if (d < 365) return `${Math.floor(d / 30)} mo`;
     return `${Math.floor(d / 365)}y`;
 }
+// Whole phrases: "today", "yesterday", "12 days ago", "3 months ago"
+function agoPhrase(dateStr) {
+    const d = daysSince(dateStr);
+    if (d <= 0) return 'today';
+    if (d === 1) return 'yesterday';
+    if (d < 30) return `${d} days ago`;
+    if (d < 365) return `${plural(Math.floor(d / 30), 'month')} ago`;
+    return `${plural(Math.floor(d / 365), 'year')} ago`;
+}
 
 // --- Theme & Density ---
 function applyTheme(dark) {
     document.documentElement.classList.toggle('dark', dark);
-    const ti = document.getElementById('theme-icon');
-    const tl = document.getElementById('theme-label');
-    if (ti) ti.innerHTML = dark ? '&#9788;' : '&#9790;';
-    if (tl) tl.textContent = dark ? 'Light mode' : 'Dark mode';
+    document.querySelectorAll('.theme-use').forEach(u => u.setAttribute('href', dark ? '#i-sun' : '#i-moon'));
+    document.querySelectorAll('.theme-label').forEach(l => { l.textContent = dark ? 'Light mode' : 'Dark mode'; });
 }
 
 function toggleTheme() {
@@ -75,8 +114,7 @@ if (localStorage.getItem('theme') === 'dark') {
 function applyDensity(density) {
     document.documentElement.classList.toggle('density-compact', density === 'compact');
     document.documentElement.classList.toggle('density-comfortable', density === 'comfortable');
-    const dl = document.getElementById('density-label');
-    if (dl) dl.textContent = density === 'comfortable' ? 'Comfortable' : 'Compact';
+    document.querySelectorAll('.density-label').forEach(dl => { dl.textContent = density === 'comfortable' ? 'Comfortable' : 'Compact'; });
 }
 
 function toggleDensity() {
@@ -170,20 +208,52 @@ document.addEventListener('DOMContentLoaded', () => {
     // Filter listeners
     bindFilterListeners();
 
-    // Sort headers
+    // Sort headers (mouse and keyboard)
     document.querySelectorAll('#view-list th.sortable').forEach(th => {
         th.addEventListener('click', () => onSortHeaderClick(th.dataset.sort));
+        th.addEventListener('keydown', e => {
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSortHeaderClick(th.dataset.sort); }
+        });
     });
 
-    // Modal close on overlay click
-    document.getElementById('task-modal').addEventListener('click', e => {
-        if (e.target === e.currentTarget) closeModal();
+    // Dialogs: close on a real backdrop click or Esc, then give focus back to what opened them
+    const DIALOG_CLOSERS = { 'task-modal': () => closeModal(), 'project-modal': () => closeProjectModal(), 'shortcuts-modal': () => closeShortcutsHelp() };
+    Object.entries(DIALOG_CLOSERS).forEach(([id, close]) => {
+        const d = document.getElementById(id);
+        if (!d) return;
+        let downOnBackdrop = false;
+        d.addEventListener('mousedown', e => { downOnBackdrop = e.target === d; });
+        d.addEventListener('click', e => { if (e.target === d && downOnBackdrop) close(); });
+        d.addEventListener('cancel', e => { e.preventDefault(); close(); });
+        d.addEventListener('close', restoreFocusAfterDialog);
     });
-    document.getElementById('project-modal').addEventListener('click', e => {
-        if (e.target === e.currentTarget) closeProjectModal();
+    document.getElementById('task-title').addEventListener('input', () => setFieldError('task-title', false));
+    document.getElementById('project-name').addEventListener('input', () => setFieldError('project-name', false));
+    document.querySelectorAll('textarea.desc-input').forEach(t => t.addEventListener('input', () => autoGrow(t)));
+
+    // Toast stays while the pointer or focus is on it
+    const toastEl = document.getElementById('toast');
+    ['mouseenter', 'focusin'].forEach(ev => toastEl.addEventListener(ev, () => { toastHovered = true; }));
+    ['mouseleave', 'focusout'].forEach(ev => toastEl.addEventListener(ev, () => { toastHovered = false; }));
+
+    // Popovers close on an outside click
+    document.addEventListener('click', e => {
+        if (!e.target.closest('#card-menu, .card-menu-btn')) closeCardMenu();
+        if (!e.target.closest('#sync-panel, #sync-status, #mobile-sync')) closeSyncPanel();
     });
-    document.getElementById('shortcuts-modal').addEventListener('click', e => {
-        if (e.target === e.currentTarget) closeShortcutsHelp();
+    document.getElementById('card-menu').addEventListener('keydown', cardMenuKeydown);
+
+    // Phone and desktop layouts render the list differently
+    PHONE_MQ.addEventListener('change', () => { applyPhonePlaceholders(); if (currentView === 'list') renderList(listAllTasks); });
+    BOARD_MQ.addEventListener('change', () => { if (currentView === 'board') loadBoard(); });
+    applyPhonePlaceholders();
+    const kb = document.getElementById('kanban-board');
+    kb.addEventListener('scroll', () => requestAnimationFrame(syncBoardSegFromScroll), { passive: true });
+
+    // Offline layer tells us when a view shows the copy saved on this device
+    window.addEventListener('tt-cache', e => {
+        const b = document.getElementById('cache-banner');
+        if (b) b.hidden = !(e.detail && e.detail.fromCache);
     });
 
     // Quick add (board)
@@ -222,6 +292,10 @@ function bindFilterListeners() {
         });
     });
     document.getElementById('list-search').addEventListener('input', debounced(() => persistAndReload('list')));
+    document.getElementById('list-sort-select').addEventListener('change', e => {
+        listSortFromString(e.target.value);
+        persistAndReload('list');
+    });
 
     // Projects
     ['projects-filter-context', 'projects-filter-status'].forEach(id => {
@@ -234,6 +308,8 @@ function bindFilterListeners() {
 function persistAndReload(view) {
     const filters = readFiltersForView(view);
     savePersistedFilters(view, filters);
+    // A debounced search can fire after you switched views: save it, but stay where you are
+    if (currentView !== view) return;
     navigateTo(view, filters);
 }
 
@@ -282,6 +358,8 @@ function applyFiltersToView(view, params) {
         document.getElementById('list-search').value = params.search || '';
         if (params.sort) listSortFromString(params.sort);
         else listSort = { column: null, direction: 'asc' };
+        const sortSel = document.getElementById('list-sort-select');
+        sortSel.value = [...sortSel.options].some(o => o.value === (params.sort || '')) ? (params.sort || '') : '';
         listOverdueFilter = params.overdue === '1' || params.overdue === 'true';
         listCompletedAfter = params.completed_after || null;
         listDueBefore = params.due_before || null;
@@ -298,14 +376,19 @@ function debounce(fn, ms) {
     return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+let previousView = null;
 function switchView(view, params = {}) {
+    if (currentView !== view) previousView = currentView;
     currentView = view;
     document.querySelectorAll('.main > section').forEach(s => s.style.display = 'none');
     const el = document.getElementById(`view-${view}`);
     if (el) el.style.display = '';
     document.querySelectorAll('.sidebar nav a, #more-sheet a[data-view]').forEach(a => {
-        a.classList.toggle('active', a.dataset.view === view);
+        const on = a.dataset.view === view;
+        a.classList.toggle('active', on);
+        if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
     });
+    closeCardMenu();
     // On mobile, highlight the "More" tab when the active view lives inside the sheet
     const moreBtn = document.querySelector('.nav-more');
     if (moreBtn) {
@@ -314,18 +397,64 @@ function switchView(view, params = {}) {
 
     applyFiltersToView(view, params);
     clearSelection();
+    updateFilterCounts();
 
     if (view === 'board') loadBoard();
     else if (view === 'list') loadList();
-    else if (view === 'projects') loadProjectsList();
+    else if (view === 'projects') { resetProjectKanbanView(); loadProjectsList(); }
     else if (view === 'inbox') loadInbox();
     else if (view === 'telegram') loadTelegramFeed();
     else if (view === 'stats') loadStats();
     else if (view === 'calendar') loadCalendar();
     else if (view === 'review') {
-        loadReviewFilters();
+        loadReviewFilters(params);
         startReview();
     }
+}
+
+// --- Shared view helpers ---
+const PHONE_MQ = window.matchMedia('(max-width: 640px)');
+const BOARD_MQ = window.matchMedia('(max-width: 768px)');
+
+function stateHtml(kind, text, actionLabel, actionJs) {
+    return `<div class="view-state view-state-${kind}"><p>${text}</p>${actionLabel ? `<button type="button" class="btn btn-sm btn-outline" onclick="${actionJs}">${esc(actionLabel)}</button>` : ''}</div>`;
+}
+
+function applyPhonePlaceholders() {
+    const qa = document.getElementById('quick-add-input');
+    if (qa) qa.placeholder = PHONE_MQ.matches ? 'Quick add a task' : 'Quick add: "Buy milk @perso !high tomorrow #shopping +garden"';
+}
+
+function toggleFilters(id, btn) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    const open = !el.classList.contains('open');
+    el.classList.toggle('open', open);
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+}
+
+// "Filters · 2" on phones, so hidden filters are never forgotten
+function updateFilterCounts() {
+    [['board-filters'], ['list-filters']].forEach(([id]) => {
+        const box = document.getElementById(id);
+        if (!box) return;
+        const n = [...box.querySelectorAll('select')].filter(s => s.id !== 'list-sort-select' && s.value).length;
+        const btn = document.querySelector(`.filter-toggle[aria-controls="${id}"] .filter-count`);
+        if (btn) btn.textContent = n ? ` · ${n}` : '';
+    });
+}
+
+function setFieldError(id, on) {
+    const input = document.getElementById(id);
+    const err = document.getElementById(`${id}-error`);
+    if (err) err.hidden = !on;
+    if (input) { if (on) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid'); }
+}
+
+function autoGrow(t) {
+    if (!t) return;
+    t.style.height = 'auto';
+    t.style.height = Math.min(t.scrollHeight + 2, 320) + 'px';
 }
 
 // --- Calendar view ---
@@ -353,6 +482,7 @@ function calToday() {
 function calYmd(y, m, d) {
     return `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 }
+let calSelected = null;
 async function loadCalendar() {
     calInit();
     const grid = document.getElementById('calendar-grid');
@@ -363,43 +493,81 @@ async function loadCalendar() {
     const daysInMonth = new Date(calYear, calMonth + 1, 0).getDate();
     const first = calYmd(calYear, calMonth, 1);
     const last = calYmd(calYear, calMonth, daysInMonth);
-    let tasks = [];
+    let tasks;
     try {
         tasks = await api(`/tasks?due_after=${first}&due_before=${last}&limit=1000`);
-    } catch (e) { tasks = []; }
+    } catch (e) {
+        grid.innerHTML = '';
+        document.getElementById('cal-day-panel').innerHTML = stateHtml('error', 'Could not load the calendar.', 'Retry', 'loadCalendar()');
+        return;
+    }
     const byDay = {};
     tasks.forEach(t => {
-        if (!t.due_date) return;
+        if (!t.due_date || t.status === 'cancelled') return;
         (byDay[t.due_date] = byDay[t.due_date] || []).push(t);
     });
+    window._calByDay = byDay;
+    const today = todayStr();
+    if (!calSelected || calSelected.slice(0, 7) !== first.slice(0, 7)) {
+        calSelected = today.slice(0, 7) === first.slice(0, 7) ? today : first;
+    }
     const wd = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
     const firstDow = (new Date(calYear, calMonth, 1).getDay() + 6) % 7; // 0 = Monday
-    const now = new Date();
-    const todayStr = calYmd(now.getFullYear(), now.getMonth(), now.getDate());
     let cells = '';
-    for (let i = 0; i < firstDow; i++) cells += '<div class="cal-cell cal-empty"></div>';
+    for (let i = 0; i < firstDow; i++) cells += '<div class="cal-cell cal-empty" aria-hidden="true"></div>';
     for (let d = 1; d <= daysInMonth; d++) {
         const ds = calYmd(calYear, calMonth, d);
         const dayTasks = byDay[ds] || [];
+        const open = dayTasks.filter(t => t.status !== 'done').length;
         const chips = dayTasks.slice(0, 4).map(t => {
-            const done = t.status === 'done' || t.status === 'cancelled';
-            return `<div class="cal-chip cal-ctx-${esc(t.context)}${done ? ' cal-chip-done' : ''}" onclick="openEditTaskModal(${t.id})" title="${esc(t.title)}">${esc(t.title)}</div>`;
+            const done = t.status === 'done';
+            return `<button type="button" class="cal-chip cal-ctx-${esc(t.context)}${done ? ' cal-chip-done' : ''}" onclick="event.stopPropagation(); openEditTaskModal(${t.id})" title="${esc(t.title)}">${esc(t.title)}</button>`;
         }).join('');
-        const more = dayTasks.length > 4 ? `<div class="cal-more">+${dayTasks.length - 4} more</div>` : '';
-        cells += `<div class="cal-cell${ds === todayStr ? ' cal-today' : ''}">
-            <div class="cal-daynum">${d}</div>${chips}${more}</div>`;
+        const more = dayTasks.length > 4 ? `<button type="button" class="cal-more" onclick="event.stopPropagation(); selectCalDay('${ds}')">+${dayTasks.length - 4} more</button>` : '';
+        const dots = dayTasks.length ? `<span class="cal-count${open ? '' : ' all-done'}">${dayTasks.length}</span>` : '';
+        cells += `<div class="cal-cell${ds === today ? ' cal-today' : ''}${ds === calSelected ? ' cal-selected' : ''}" data-date="${ds}" onclick="selectCalDay('${ds}')">
+            <button type="button" class="cal-daynum" onclick="event.stopPropagation(); selectCalDay('${ds}')" aria-label="${fullDate(ds)}, ${plural(dayTasks.length, 'task')}">${d}</button>${dots}${chips}${more}</div>`;
     }
     grid.innerHTML = wd.map(w => `<div class="cal-wd">${w}</div>`).join('') + cells;
+    renderCalDay();
 }
 
+function selectCalDay(ds) {
+    calSelected = ds;
+    document.querySelectorAll('.cal-cell[data-date]').forEach(c => c.classList.toggle('cal-selected', c.dataset.date === ds));
+    renderCalDay();
+}
+
+function renderCalDay() {
+    const panel = document.getElementById('cal-day-panel');
+    if (!panel || !calSelected) return;
+    const list = ((window._calByDay || {})[calSelected] || []).slice()
+        .sort((a, b) => (a.status === 'done') - (b.status === 'done'));
+    const n = dayDiff(calSelected);
+    const rel = n === 0 ? 'Today, ' : n === 1 ? 'Tomorrow, ' : n === -1 ? 'Yesterday, ' : '';
+    panel.innerHTML = `<h3>${rel}${fullDate(calSelected)}</h3>` + (list.length
+        ? `<ul class="day-list">${list.map(t => `<li><button type="button" class="day-task${t.status === 'done' ? ' is-done' : ''}" onclick="openEditTaskModal(${t.id})">
+                ${ctxBadge(t.context)}<span class="day-task-title">${esc(t.title)}</span>${prioFlag(t.priority)}<span class="card-id">#${t.id}</span></button></li>`).join('')}</ul>`
+        : '<p class="muted">Nothing due.</p>');
+}
 // --- Mobile "More" sheet ---
 function toggleMoreSheet() {
     const s = document.getElementById('more-sheet');
-    if (s) s.classList.toggle('open');
+    if (!s) return;
+    const open = !s.classList.contains('open');
+    s.classList.toggle('open', open);
+    s.inert = !open;
+    const btn = document.querySelector('.nav-more');
+    if (btn) btn.setAttribute('aria-expanded', String(open));
+    if (open) { renderSavedViews(); const first = s.querySelector('a, button'); if (first) first.focus(); }
 }
 function closeMoreSheet() {
     const s = document.getElementById('more-sheet');
-    if (s) s.classList.remove('open');
+    if (!s) return;
+    s.classList.remove('open');
+    s.inert = true;
+    const btn = document.querySelector('.nav-more');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
 }
 window.toggleMoreSheet = toggleMoreSheet;
 window.closeMoreSheet = closeMoreSheet;
@@ -424,15 +592,21 @@ var api = async function(path, opts = {}) {
     let token = getApiToken();
     if (token) headers['Authorization'] = 'Bearer ' + token;
     // Note: headers last so it is never clobbered by ...opts.
-    const doFetch = () => fetch(`${API}${path}`, { ...opts, headers });
+    const doFetch = async () => {
+        try { return await fetch(`${API}${path}`, { ...opts, headers }); }
+        catch (e) { const err = new Error(e.message || 'Network error'); err.network = true; throw err; }
+    };
     let resp = await doFetch();
     if (resp.status === 401 && !token) {
         token = promptApiToken();
         if (token) { headers['Authorization'] = 'Bearer ' + token; resp = await doFetch(); }
     }
     if (!resp.ok) {
-        const err = await resp.json().catch(() => ({ detail: resp.statusText }));
-        throw new Error(err.detail || resp.statusText);
+        const body = await resp.json().catch(() => ({ detail: resp.statusText }));
+        const detail = typeof body.detail === 'string' ? body.detail : (body.detail && body.detail.error) || resp.statusText;
+        const err = new Error(detail || `HTTP ${resp.status}`);
+        err.status = resp.status;
+        throw err;
     }
     return resp.json();
 }
@@ -445,6 +619,12 @@ async function loadProjects() {
     refreshProjectSelects();
 }
 
+function duplicateProjectNames(list = projects) {
+    const seen = new Set(), dup = new Set();
+    list.forEach(p => { const k = (p.name || '').toLowerCase(); if (seen.has(k)) dup.add(k); seen.add(k); });
+    return dup;
+}
+
 function refreshProjectSelects() {
     const selects = ['filter-project', 'task-project'];
     selects.forEach(id => {
@@ -454,8 +634,9 @@ function refreshProjectSelects() {
         sel.innerHTML = id === 'task-project'
             ? '<option value="">None</option>'
             : '<option value="">All projects</option>';
+        const dup = duplicateProjectNames();
         projects.forEach(p => {
-            sel.innerHTML += `<option value="${p.id}">${esc(p.name)} (${esc(p.context)})</option>`;
+            sel.innerHTML += `<option value="${p.id}">${esc(p.name)}${dup.has(p.name.toLowerCase()) ? ` #${p.id}` : ''} (${esc(CTX_LABELS[p.context] || p.context)})</option>`;
         });
         sel.value = val;
     });
@@ -463,8 +644,9 @@ function refreshProjectSelects() {
     const bulkSel = document.getElementById('bulk-project');
     if (bulkSel) {
         bulkSel.innerHTML = '<option value="">Set project...</option><option value="__none__">None</option>';
+        const dup = duplicateProjectNames();
         projects.forEach(p => {
-            bulkSel.innerHTML += `<option value="${p.id}">${esc(p.name)}</option>`;
+            bulkSel.innerHTML += `<option value="${p.id}">${esc(p.name)}${dup.has(p.name.toLowerCase()) ? ` #${p.id}` : ''}</option>`;
         });
     }
 }
@@ -475,8 +657,9 @@ function parseSearchSyntax(input) {
     const apiParams = {};
     const clientFilters = {};
     const freeTokens = [];
+    const ignored = [];
 
-    if (!input) return { apiParams, clientFilters, freeText: '' };
+    if (!input) return { apiParams, clientFilters, freeText: '', ignored };
 
     const tokens = input.trim().split(/\s+/);
     for (const tok of tokens) {
@@ -495,18 +678,19 @@ function parseSearchSyntax(input) {
                 else if (val === 'no-due') clientFilters.no_due = true;
                 else if (val === 'no-project') clientFilters.no_project = true;
                 else if (val === 'no-tags') clientFilters.no_tags = true;
+                else ignored.push(tok);
                 continue;
             }
-            if (key === 'priority' && PRIORITY_LABELS[val]) {
-                apiParams.priority = val;
+            if (key === 'priority') {
+                if (PRIORITY_LABELS[val]) apiParams.priority = val; else ignored.push(tok);
                 continue;
             }
-            if (key === 'status' && STATUS_LABELS[val]) {
-                apiParams.status = val;
+            if (key === 'status') {
+                if (STATUS_LABELS[val]) apiParams.status = val; else ignored.push(tok);
                 continue;
             }
-            if (key === 'context' && ['pro', 'perso', 'family', 'community'].includes(val)) {
-                apiParams.context = val;
+            if (key === 'context') {
+                if (CTX_LABELS[val]) apiParams.context = val; else ignored.push(tok);
                 continue;
             }
             if (key === 'tag') {
@@ -518,7 +702,7 @@ function parseSearchSyntax(input) {
                     p.name.toLowerCase() === val ||
                     p.name.toLowerCase().includes(val)
                 );
-                if (found) apiParams.project_id = String(found.id);
+                if (found) apiParams.project_id = String(found.id); else ignored.push(tok);
                 continue;
             }
         }
@@ -526,7 +710,14 @@ function parseSearchSyntax(input) {
     }
     const freeText = freeTokens.join(' ').trim();
     if (freeText) apiParams.search = freeText;
-    return { apiParams, clientFilters, freeText };
+    return { apiParams, clientFilters, freeText, ignored };
+}
+
+function showSearchHint(id, ignored) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.hidden = !ignored.length;
+    el.textContent = ignored.length ? `Not understood, ignored: ${ignored.join(' ')}. Press ? for the search syntax.` : '';
 }
 
 function applyClientFilters(tasks, clientFilters) {
@@ -541,8 +732,8 @@ function applyClientFilters(tasks, clientFilters) {
 // --- Board View ---
 const BOARD_COLUMNS = [
     { key: 'backlog', label: 'Backlog' },
-    { key: 'todo', label: 'To Do' },
-    { key: 'in_progress', label: 'In Progress' },
+    { key: 'todo', label: 'To do' },
+    { key: 'in_progress', label: 'In progress' },
     { key: 'blocked', label: 'Blocked' },
     { key: 'done', label: 'Done' },
 ];
@@ -609,12 +800,17 @@ function restoreBoardScroll(board, snap) {
 // so a re-render does not cut the list back to 50 under the card you were on.
 const shownAllCols = new Set();
 
+let boardSeq = 0;
+const BOARD_SEG_LABELS = { backlog: 'Backlog', todo: 'To do', in_progress: 'Doing', blocked: 'Blocked', done: 'Done' };
+let boardSegIndex = 1;   // phones open on To do
+
 async function loadBoard() {
     const ctx = document.getElementById('filter-context').value;
     const proj = document.getElementById('filter-project').value;
     const searchInput = document.getElementById('filter-search').value;
 
-    const { apiParams, clientFilters } = parseSearchSyntax(searchInput);
+    const { apiParams, clientFilters, ignored } = parseSearchSyntax(searchInput);
+    showSearchHint('board-search-hint', ignored);
 
     let params = new URLSearchParams();
     if (ctx) params.set('context', ctx);
@@ -622,36 +818,59 @@ async function loadBoard() {
     Object.entries(apiParams).forEach(([k, v]) => params.set(k, v));
     params.set('limit', '10000');
 
-    let tasks = await api(`/tasks?${params}`);
+    const board = document.getElementById('kanban-board');
+    const seq = ++boardSeq;
+    board.setAttribute('aria-busy', 'true');
+    let tasks;
+    try {
+        tasks = await api(`/tasks?${params}`);
+    } catch (e) {
+        if (seq !== boardSeq) return;
+        board.removeAttribute('aria-busy');
+        board.innerHTML = stateHtml('error', 'Could not load tasks.', 'Retry', 'loadBoard()');
+        return;
+    }
+    if (seq !== boardSeq) return;   // a newer search already answered
+    board.removeAttribute('aria-busy');
     tasks = applyClientFilters(tasks, clientFilters);
 
-    const board = document.getElementById('kanban-board');
     const MAX_VISIBLE = 50;
     const collapsedCols = JSON.parse(localStorage.getItem('collapsedCols') || '[]');
     const expandedCols = JSON.parse(localStorage.getItem('expandedCols') || '[]');
     const scrollSnap = captureBoardScroll(board);
+    const filtered = !!(ctx || proj || searchInput.trim());
+    const onBoard = tasks.filter(t => BOARD_COLUMNS.some(c => c.key === t.status));
+
+    if (!onBoard.length) {
+        board.innerHTML = filtered
+            ? stateHtml('empty', 'No matching tasks.', 'Clear filters', 'clearBoardFilters()')
+            : stateHtml('empty', 'No tasks yet. Type one in quick add above, or press n.');
+        renderBoardSeg([]);
+        window._boardTasks = tasks;
+        return;
+    }
 
     board.innerHTML = BOARD_COLUMNS.map(col => {
         const colTasks = tasks.filter(t => t.status === col.key);
-        const isCollapsed = collapsedCols.includes(col.key);
+        const isCollapsed = collapsedCols.includes(col.key) && !BOARD_MQ.matches;
         const isExpanded = expandedCols.includes(col.key);
         const showAll = isExpanded || shownAllCols.has(col.key);
         const visibleTasks = showAll ? colTasks : colTasks.slice(0, MAX_VISIBLE);
         const hiddenCount = colTasks.length - visibleTasks.length;
         const expandIcon = isExpanded ? '»' : '«';
-        const expandTitle = isExpanded ? 'Show only first 50' : 'Show all (saved across reloads)';
+        const expandTitle = isExpanded ? 'Show only the first 50' : 'Show all (kept across reloads)';
         return `
             <div class="column ${isCollapsed ? 'collapsed' : ''}" data-col-key="${col.key}">
-                <div class="column-header" onclick="toggleColumn('${col.key}')">
-                    <span>${col.label}</span>
+                <div class="column-header">
+                    <button type="button" class="column-title" onclick="toggleColumn('${col.key}')" aria-expanded="${!isCollapsed}">${col.label}</button>
                     <div class="col-actions">
-                        ${colTasks.length > MAX_VISIBLE ? `<button class="column-expand-toggle ${isExpanded ? 'expanded' : ''}" onclick="toggleExpandColumn('${col.key}'); event.stopPropagation();" title="${expandTitle}">${expandIcon}</button>` : ''}
+                        ${colTasks.length > MAX_VISIBLE ? `<button type="button" class="column-expand-toggle ${isExpanded ? 'expanded' : ''}" onclick="toggleExpandColumn('${col.key}')" title="${expandTitle}" aria-label="${expandTitle}">${expandIcon}</button>` : ''}
                         <span class="count">${colTasks.length}</span>
                     </div>
                 </div>
                 <div class="column-body" data-status="${col.key}">
-                    ${visibleTasks.map(t => renderCard(t)).join('')}
-                    ${hiddenCount > 0 ? `<button class="show-more-btn" onclick="expandColumn('${col.key}'); event.stopPropagation();">Show ${hiddenCount} more (or pin via &laquo;)</button>` : ''}
+                    ${visibleTasks.map(t => renderCard(t)).join('') || '<div class="column-empty">Nothing here</div>'}
+                    ${hiddenCount > 0 ? `<button type="button" class="show-more-btn" onclick="expandColumn('${col.key}')">Show ${hiddenCount} more</button>` : ''}
                 </div>
             </div>`;
     }).join('');
@@ -659,41 +878,234 @@ async function loadBoard() {
     restoreBoardScroll(board, scrollSnap);
     window._boardTasks = tasks;
     initBoardDragDrop();
+    renderBoardSeg(tasks);
+    if (BOARD_MQ.matches) scrollBoardTo(boardSegIndex, false);
+}
+
+function clearBoardFilters() {
+    document.getElementById('filter-context').value = '';
+    document.getElementById('filter-project').value = '';
+    document.getElementById('filter-search').value = '';
+    persistAndReload('board');
+}
+
+// Phones: one column at a time, a segmented control on top, swipe between columns
+function renderBoardSeg(tasks) {
+    const seg = document.getElementById('board-seg');
+    if (!seg) return;
+    if (!tasks.length) { seg.innerHTML = ''; return; }
+    seg.innerHTML = BOARD_COLUMNS.map((c, i) => {
+        const n = tasks.filter(t => t.status === c.key).length;
+        return `<button type="button" role="tab" class="seg-btn${i === boardSegIndex ? ' active' : ''}" aria-selected="${i === boardSegIndex}" onclick="scrollBoardTo(${i})">${BOARD_SEG_LABELS[c.key]}<span class="seg-count">${n}</span></button>`;
+    }).join('');
+}
+
+function setBoardSeg(i) {
+    boardSegIndex = i;
+    document.querySelectorAll('#board-seg .seg-btn').forEach((b, j) => {
+        b.classList.toggle('active', j === i);
+        b.setAttribute('aria-selected', String(j === i));
+    });
+}
+
+function scrollBoardTo(i, smooth = true) {
+    const board = document.getElementById('kanban-board');
+    const col = board && board.children[i];
+    if (!col || !col.classList.contains('column')) return;
+    board.scrollTo({ left: col.offsetLeft - board.children[0].offsetLeft, behavior: smooth ? 'smooth' : 'auto' });
+    setBoardSeg(i);
+}
+
+function syncBoardSegFromScroll() {
+    if (!BOARD_MQ.matches) return;
+    const board = document.getElementById('kanban-board');
+    if (!board || !board.children.length || !board.children[0].classList.contains('column')) return;
+    const w = board.children[0].getBoundingClientRect().width || board.clientWidth;
+    const i = Math.max(0, Math.min(BOARD_COLUMNS.length - 1, Math.round(board.scrollLeft / (w + 10))));
+    if (i !== boardSegIndex) setBoardSeg(i);
+}
+
+const CTX_LABELS = { pro: 'Pro', perso: 'Perso', family: 'Family', community: 'Community' };
+function ctxBadge(ctx) {
+    return `<span class="badge badge-${esc(ctx)}">${esc(CTX_LABELS[ctx] || ctx)}</span>`;
+}
+// Priority reads as a flag only when it matters: medium shows nothing on cards
+function prioFlag(p, { showMedium = false } = {}) {
+    if (!p || (p === 'medium' && !showMedium)) return '';
+    return `<span class="prio prio-${esc(p)}">${esc(PRIORITY_LABELS[p] || p)}</span>`;
+}
+function recurHtml(task) {
+    if (!task.recurrence) return '';
+    const r = formatRecurrence(task.recurrence, task.recurrence_interval);
+    return `<span class="meta-recur" title="Repeats ${esc(r)}"><svg class="ico" aria-hidden="true"><use href="#i-repeat"/></svg>${esc(r)}</span>`;
+}
+function tagsHtml(tags, max = 2) {
+    if (!tags || !tags.length) return '';
+    const shown = tags.slice(0, max).map(t => `<span class="tag">${esc(t)}</span>`).join('');
+    const more = tags.length > max ? `<span class="tag tag-more" title="${esc(tags.slice(max).join(', '))}">+${tags.length - max}</span>` : '';
+    return `<div class="card-tags">${shown}${more}</div>`;
+}
+function checkBtn(task) {
+    const done = task.status === 'done';
+    const action = done ? `reopenTask(${task.id})` : `markDoneWithUndo(${task.id})`;
+    return `<button type="button" class="check${done ? ' is-done' : ''}" aria-label="${done ? 'Reopen' : 'Complete'} #${task.id}" title="${done ? 'Reopen' : 'Mark done'}" onclick="event.stopPropagation(); ${action}"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg></button>`;
 }
 
 function renderCard(task) {
-    const today = todayStr();
-    const isOverdue = task.due_date && task.due_date < today && task.status !== 'done';
-    const tags = (task.tags || []).map(t => `<span class="tag">${esc(t)}</span>`).join('');
-    const doneBtn = task.status !== 'done'
-        ? `<button class="btn-done-small" onclick="markDoneWithUndo(${task.id}); event.stopPropagation();">Done</button>`
-        : '';
-    const delBtn = `<button class="btn-delete-small" onclick="cancelTaskWithUndo(${task.id}); event.stopPropagation();" title="Cancel">&times;</button>`;
+    const finished = task.status === 'done' || task.status === 'cancelled';
     const desc = task.description ? `<div class="card-desc-preview">${esc(task.description)}</div>` : '';
-    const age = `<span class="card-age">${formatAge(task.created_at)} old</span>`;
-
+    const age = `<span class="card-age">${daysSince(task.created_at) === 0 ? 'new today' : formatAge(task.created_at) + ' old'}</span>`;
     return `
-        <div class="card" draggable="true" data-task-id="${task.id}" onclick="openEditTaskModal(${task.id})">
-            <div class="card-actions">
-                ${doneBtn}
-                ${delBtn}
+        <div class="card${finished ? ' is-finished' : ''}" draggable="true" tabindex="0" role="group" data-task-id="${task.id}" data-status="${task.status}"
+             aria-label="#${task.id} ${esc(task.title)}" onclick="openEditTaskModal(${task.id})" onkeydown="cardKeydown(event, ${task.id})">
+            ${checkBtn(task)}
+            <div class="card-main">
+                <div class="card-title">${esc(task.title)}</div>
+                ${desc}
+                <div class="card-meta">
+                    ${ctxBadge(task.context)}
+                    ${prioFlag(task.priority)}
+                    ${dueHtml(task.due_date, finished)}
+                    ${recurHtml(task)}
+                    ${task.project_name ? `<span class="card-project">${esc(task.project_name)}</span>` : ''}
+                    ${age}
+                    <span class="card-id">#${task.id}</span>
+                </div>
+                ${tagsHtml(task.tags)}
             </div>
-            <div class="card-title"><span class="card-id">#${task.id}</span>${esc(task.title)}</div>
-            ${desc}
-            <div class="card-meta">
-                <span class="badge badge-${task.context}">${task.context}</span>
-                <span class="badge badge-${task.priority}">${task.priority}</span>
-                ${task.recurrence ? `<span class="badge-recurrence">\u{1F501} ${esc(formatRecurrence(task.recurrence, task.recurrence_interval))}</span>` : ''}
-                ${task.due_date ? `<span class="due ${isOverdue ? 'overdue' : ''}">${task.due_date}</span>` : ''}
-                ${task.project_name ? `<span class="card-project">${esc(task.project_name)}</span>` : ''}
-                ${tags}
-                ${age}
-            </div>
+            <button type="button" class="card-menu-btn" aria-label="Actions for #${task.id}" aria-haspopup="menu" onclick="event.stopPropagation(); openCardMenu(this, ${task.id})"><svg class="ico" aria-hidden="true"><use href="#i-dots"/></svg></button>
         </div>`;
+}
+
+// Keyboard on a focused card: Enter opens, x completes, arrows move between cards
+function cardKeydown(e, id) {
+    if (e.target !== e.currentTarget) return;   // keys on the inner buttons belong to the buttons
+    const card = e.currentTarget;
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openEditTaskModal(id); return; }
+    if ((e.key === 'x' || e.key === 'X') && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault(); e.stopPropagation();
+        if (card.dataset.status !== 'done') markDoneWithUndo(id);
+        return;
+    }
+    const dirs = { ArrowDown: 1, ArrowUp: -1, ArrowRight: 'right', ArrowLeft: 'left' };
+    const dir = dirs[e.key];
+    if (dir === undefined) return;
+    e.preventDefault();
+    const body = card.closest('.column-body');
+    const cards = body ? [...body.querySelectorAll('.card')] : [];
+    const idx = cards.indexOf(card);
+    let target = null;
+    if (typeof dir === 'number') target = cards[idx + dir] || null;
+    else {
+        let col = card.closest('.column');
+        do { col = dir === 'right' ? col.nextElementSibling : col.previousElementSibling; }
+        while (col && (col.classList.contains('collapsed') || !col.querySelector('.card')));
+        if (col) {
+            const other = [...col.querySelectorAll('.card')];
+            target = other[Math.min(idx, other.length - 1)];
+            if (BOARD_MQ.matches) scrollBoardTo([...col.parentNode.children].indexOf(col));
+        }
+    }
+    if (target) { target.focus(); target.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }
+}
+
+// --- Card actions menu: move without dragging (touch, keyboard), snooze, cancel ---
+let cardMenuFor = null, cardMenuOpener = null;
+function openCardMenu(btn, id) {
+    const menu = document.getElementById('card-menu');
+    if (cardMenuFor === id && !menu.hidden) { closeCardMenu(); return; }
+    const task = findTaskLocal(id);
+    const status = task ? task.status : null;
+    const moves = BOARD_COLUMNS.filter(c => c.key !== status)
+        .map(c => `<button type="button" role="menuitem" onclick="cardMenuAction('move', ${id}, '${c.key}')">Move to ${c.label}</button>`).join('');
+    menu.innerHTML = `<div class="menu-label">#${id}</div>${moves}<hr>
+        <button type="button" role="menuitem" onclick="cardMenuAction('snooze', ${id}, 1)">Snooze 1 day</button>
+        <button type="button" role="menuitem" onclick="cardMenuAction('snooze', ${id}, 7)">Snooze 1 week</button><hr>
+        <button type="button" role="menuitem" class="danger" onclick="cardMenuAction('cancel', ${id})">Cancel task</button>`;
+    menu.hidden = false;
+    const r = btn.getBoundingClientRect();
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    let left = Math.min(r.right - mw, window.innerWidth - mw - 8);
+    let top = r.bottom + 4;
+    if (top + mh > window.innerHeight - 8) top = Math.max(8, r.top - mh - 4);
+    menu.style.left = `${Math.max(8, left)}px`;
+    menu.style.top = `${top}px`;
+    cardMenuFor = id;
+    cardMenuOpener = btn;
+    btn.setAttribute('aria-expanded', 'true');
+    const first = menu.querySelector('button');
+    if (first) first.focus();
+}
+function closeCardMenu() {
+    const menu = document.getElementById('card-menu');
+    if (!menu || menu.hidden) return false;
+    menu.hidden = true;
+    if (cardMenuOpener) {
+        cardMenuOpener.setAttribute('aria-expanded', 'false');
+        if (menu.contains(document.activeElement) && document.contains(cardMenuOpener)) cardMenuOpener.focus();
+    }
+    cardMenuFor = null;
+    cardMenuOpener = null;
+    return true;
+}
+function cardMenuKeydown(e) {
+    const items = [...e.currentTarget.querySelectorAll('button')];
+    const i = items.indexOf(document.activeElement);
+    if (e.key === 'ArrowDown') { e.preventDefault(); items[(i + 1) % items.length].focus(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); items[(i - 1 + items.length) % items.length].focus(); }
+    else if (e.key === 'Tab') closeCardMenu();
+}
+async function cardMenuAction(kind, id, arg) {
+    closeCardMenu();
+    try {
+        if (kind === 'move') await moveTask(id, arg);
+        else if (kind === 'snooze') await snoozeTask(id, arg);
+        else if (kind === 'cancel') await cancelTaskWithUndo(id);
+    } catch (e) {
+        showToast({ message: `Could not update #${id}: ${e.message}`, tone: 'error' });
+    }
+}
+
+function findTaskLocal(id) {
+    const pools = [window._boardTasks, listAllTasks, window._projectTasks, reviewQueue, window._focusTasks];
+    for (const pool of pools) {
+        const t = (pool || []).find(x => x.id === id);
+        if (t) return t;
+    }
+    return null;
+}
+
+// One path for drag and drop and the "Move to" menu
+async function moveTask(taskId, newStatus) {
+    const prevTask = findTaskLocal(taskId);
+    const prevStatus = prevTask ? prevTask.status : null;
+    if (prevStatus === newStatus) return;
+    if (newStatus === 'done') { await markDoneWithUndo(taskId, prevStatus); return; }
+    await api(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({ status: newStatus }) });
+    pushUndo(`Moved #${taskId} back`, async () => {
+        if (prevStatus) {
+            await api(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({ status: prevStatus }) });
+            reloadCurrentView();
+        }
+    }, { message: `#${taskId} moved to ${STATUS_LABELS[newStatus]}`, after: `#${taskId} back in ${STATUS_LABELS[prevStatus] || 'its column'}` });
+    reloadCurrentView();
+}
+
+async function snoozeTask(id, days) {
+    const prev = findTaskLocal(id);
+    const prevDue = prev ? prev.due_date : null;
+    const res = await api(`/tasks/${id}/snooze`, { method: 'POST', body: JSON.stringify({ days }) });
+    const f = res && res.due_date ? fmtDue(res.due_date) : null;
+    pushUndo(`Snooze of #${id} undone`, async () => {
+        await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ due_date: prevDue }) });
+        reloadCurrentView();
+    }, { message: `#${id} snoozed${f ? ' to ' + f.text : ''}`, after: `#${id} back to ${prevDue ? fmtDue(prevDue).text : 'no date'}` });
+    reloadCurrentView();
 }
 
 // --- Column collapse & show more ---
 function toggleColumn(key) {
+    if (BOARD_MQ.matches) return;
     let collapsed = JSON.parse(localStorage.getItem('collapsedCols') || '[]');
     if (collapsed.includes(key)) collapsed = collapsed.filter(k => k !== key);
     else collapsed.push(key);
@@ -753,27 +1165,10 @@ function initBoardDragDrop() {
             const newStatus = colBody.dataset.status;
             if (!draggedTaskId || !newStatus) return;
             const taskId = parseInt(draggedTaskId);
-            const prevTask = (window._boardTasks || []).find(t => t.id === taskId);
-            const prevStatus = prevTask ? prevTask.status : null;
-
             try {
-                if (newStatus === 'done') {
-                    await markDoneWithUndo(taskId, prevStatus);
-                } else {
-                    await api(`/tasks/${taskId}`, {
-                        method: 'PUT',
-                        body: JSON.stringify({ status: newStatus }),
-                    });
-                    pushUndo(`Moved to ${STATUS_LABELS[newStatus]}`, async () => {
-                        if (prevStatus) {
-                            await api(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({ status: prevStatus }) });
-                            reloadCurrentView();
-                        }
-                    });
-                    reloadCurrentView();
-                }
+                await moveTask(taskId, newStatus);
             } catch (err) {
-                showToast('Failed to move task');
+                showToast({ message: `Could not move #${taskId}: ${err.message}`, tone: 'error' });
             }
         });
     });
@@ -783,21 +1178,33 @@ function initBoardDragDrop() {
 function bindQuickAdd() {
     const input = document.getElementById('quick-add-input');
     if (!input) return;
-    input.addEventListener('keydown', async e => {
-        if (e.key !== 'Enter') return;
-        const text = input.value.trim();
-        if (!text) return;
-        const parsed = parseQuickAdd(text);
-        if (!parsed.title) return;
-        try {
-            await api('/tasks', { method: 'POST', body: JSON.stringify(parsed) });
-            input.value = '';
-            showToast('Task created');
-            loadBoard();
-        } catch (err) {
-            showToast('Failed to create task: ' + err.message);
-        }
+    input.addEventListener('keydown', e => {
+        if (e.key !== 'Enter' || e.isComposing) return;
+        e.preventDefault();
+        submitQuickAdd();
     });
+}
+
+let quickAddBusy = false;
+async function submitQuickAdd() {
+    const input = document.getElementById('quick-add-input');
+    const text = input.value.trim();
+    if (!text || quickAddBusy) return;
+    const parsed = parseQuickAdd(text);
+    if (!parsed.title) { showToast({ message: 'Add a few words for the title', tone: 'warning' }); return; }
+    quickAddBusy = true;
+    try {
+        const created = await api('/tasks', { method: 'POST', body: JSON.stringify(parsed) });
+        input.value = '';
+        const id = created && created.id;
+        showToast({ message: id > 0 ? `Created #${id}` : 'Created (saved on this device)', tone: 'success',
+            action: id > 0 ? { label: 'Open', fn: () => openEditTaskModal(id) } : null });
+        loadBoard();
+    } catch (err) {
+        showToast({ message: 'Could not create the task: ' + err.message, tone: 'error' });
+    } finally {
+        quickAddBusy = false;
+    }
 }
 
 // Parse: "Buy milk @perso !high tomorrow #shopping +garden"
@@ -932,15 +1339,13 @@ function applyListSort(tasks) {
 function renderSortIndicators() {
     document.querySelectorAll('#view-list th.sortable').forEach(th => {
         const ind = th.querySelector('.sort-ind');
-        if (!ind) return;
-        if (th.dataset.sort === listSort.column) {
-            ind.textContent = listSort.direction === 'asc' ? '▲' : '▼';
-        } else {
-            ind.textContent = '';
-        }
+        const on = th.dataset.sort === listSort.column;
+        if (ind) ind.textContent = on ? (listSort.direction === 'asc' ? '▲' : '▼') : '';
+        th.setAttribute('aria-sort', on ? (listSort.direction === 'asc' ? 'ascending' : 'descending') : 'none');
     });
 }
 
+let listSeq = 0;
 async function loadList() {
     const ctx = document.getElementById('list-filter-context').value;
     const status = document.getElementById('list-filter-status').value;
@@ -948,21 +1353,38 @@ async function loadList() {
     const missing = document.getElementById('list-filter-missing').value;
     const searchInput = document.getElementById('list-search').value;
 
-    const { apiParams, clientFilters } = parseSearchSyntax(searchInput);
+    const { apiParams, clientFilters, ignored } = parseSearchSyntax(searchInput);
 
     let params = new URLSearchParams();
     if (ctx) params.set('context', ctx);
-    if (status) params.set('status', status);
+    // "Active tasks" (the default) really means active: done and cancelled stay out
+    if (status === 'all') { /* every status */ }
+    else if (status) params.set('status', status);
+    else params.set('active_only', 'true');
     if (priority) params.set('priority', priority);
     if (listOverdueFilter) params.set('overdue', 'true');
     if (listCompletedAfter) params.set('completed_after', listCompletedAfter);
     if (listDueBefore) params.set('due_before', listDueBefore);
     if (listDueAfter) params.set('due_after', listDueAfter);
-    if (listActiveOnly) params.set('active_only', 'true');
+    if (listActiveOnly && !status) params.set('active_only', 'true');
     Object.entries(apiParams).forEach(([k, v]) => params.set(k, v));
     params.set('limit', '10000');
 
-    let tasks = await api(`/tasks?${params}`);
+    const container = document.getElementById('list-container');
+    const seq = ++listSeq;
+    container.setAttribute('aria-busy', 'true');
+    let tasks;
+    try {
+        tasks = await api(`/tasks?${params}`);
+    } catch (e) {
+        if (seq !== listSeq) return;
+        container.removeAttribute('aria-busy');
+        listAllTasks = [];
+        renderListState(stateHtml('error', 'Could not load tasks.', 'Retry', 'loadList()'));
+        return;
+    }
+    if (seq !== listSeq) return;   // a newer search already answered
+    container.removeAttribute('aria-busy');
 
     // Client-side: missing-fields filter
     if (missing === 'due') tasks = tasks.filter(t => !t.due_date);
@@ -975,29 +1397,54 @@ async function loadList() {
     listAllTasks = tasks;
     renderList(tasks);
     renderSortIndicators();
-    updateListMeta(tasks.length);
+    updateListMeta(tasks.length, ignored);
 }
 
-function updateListMeta(count) {
-    const meta = document.getElementById('list-count');
-    if (meta) {
-        const tags = [];
-        if (listOverdueFilter) tags.push('overdue');
-        if (listActiveOnly) tags.push('active only');
-        if (listDueBefore && listDueAfter) tags.push(`due ${listDueAfter} → ${listDueBefore}`);
-        else if (listDueBefore) tags.push(`due before ${listDueBefore}`);
-        else if (listDueAfter) tags.push(`due after ${listDueAfter}`);
-        if (listCompletedAfter) tags.push(`completed since ${listCompletedAfter}`);
-        meta.textContent = `${count} task${count === 1 ? '' : 's'}` + (tags.length ? ` (${tags.join(', ')})` : '');
-    }
-    const clear = document.getElementById('list-clear-filters');
-    const hasFilters = listOverdueFilter || listCompletedAfter || listDueBefore || listDueAfter || listActiveOnly ||
+function hasListFilters() {
+    return !!(listOverdueFilter || listCompletedAfter || listDueBefore || listDueAfter ||
         document.getElementById('list-filter-context').value ||
         document.getElementById('list-filter-status').value ||
         document.getElementById('list-filter-priority').value ||
         document.getElementById('list-filter-missing').value ||
-        document.getElementById('list-search').value;
-    if (clear) clear.style.display = hasFilters ? '' : 'none';
+        document.getElementById('list-search').value);
+}
+
+// Every active filter as a removable chip, so nothing hides behind a collapsed panel
+function updateListMeta(count, ignored = []) {
+    const meta = document.getElementById('list-count');
+    if (meta) meta.textContent = plural(count, 'task');
+    const chips = [];
+    const sel = id => document.getElementById(id);
+    const optText = id => { const s = sel(id); return s.options[s.selectedIndex] ? s.options[s.selectedIndex].text : s.value; };
+    if (sel('list-filter-context').value) chips.push([`Context: ${optText('list-filter-context')}`, `clearListFilter('context')`]);
+    if (sel('list-filter-status').value) chips.push([sel('list-filter-status').value === 'all' ? 'All statuses' : `Status: ${optText('list-filter-status')}`, `clearListFilter('status')`]);
+    if (sel('list-filter-priority').value) chips.push([`Priority: ${optText('list-filter-priority')}`, `clearListFilter('priority')`]);
+    if (sel('list-filter-missing').value) chips.push([optText('list-filter-missing'), `clearListFilter('missing')`]);
+    if (sel('list-search').value.trim()) chips.push([`Search: ${sel('list-search').value.trim()}`, `clearListFilter('search')`]);
+    if (listOverdueFilter) chips.push(['Overdue', `clearListFilter('overdue')`]);
+    if (listDueAfter && listDueBefore) chips.push([`Due ${shortDate(listDueAfter)} to ${shortDate(listDueBefore)}`, `clearListFilter('due')`]);
+    else if (listDueBefore) chips.push([`Due by ${shortDate(listDueBefore)}`, `clearListFilter('due')`]);
+    else if (listDueAfter) chips.push([`Due from ${shortDate(listDueAfter)}`, `clearListFilter('due')`]);
+    if (listCompletedAfter) chips.push([`Completed since ${shortDate(listCompletedAfter)}`, `clearListFilter('completed')`]);
+    const box = document.getElementById('list-chips');
+    if (box) {
+        box.innerHTML = chips.map(([label, js]) =>
+            `<span class="fchip">${esc(label)}<button type="button" aria-label="Remove filter ${esc(label)}" onclick="${js}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button></span>`).join('') +
+            (ignored.length ? `<span class="fchip fchip-warn" title="Press ? for the search syntax">Not understood: ${esc(ignored.join(' '))}</span>` : '');
+    }
+    const clear = document.getElementById('list-clear-filters');
+    if (clear) clear.hidden = chips.length < 2;
+    updateFilterCounts();
+}
+
+function clearListFilter(key) {
+    const ids = { context: 'list-filter-context', status: 'list-filter-status', priority: 'list-filter-priority', missing: 'list-filter-missing', search: 'list-search' };
+    if (ids[key]) document.getElementById(ids[key]).value = '';
+    if (key === 'overdue') listOverdueFilter = false;
+    if (key === 'due') { listDueBefore = null; listDueAfter = null; }
+    if (key === 'completed') listCompletedAfter = null;
+    if (key === 'status') listActiveOnly = false;
+    persistAndReload('list');
 }
 
 function clearListFilters() {
@@ -1015,44 +1462,99 @@ function clearListFilters() {
     persistAndReload('list');
 }
 
+function renderListState(html) {
+    const phone = PHONE_MQ.matches;
+    document.getElementById('list-table').hidden = phone;
+    document.getElementById('task-rows').hidden = !phone;
+    if (phone) {
+        document.getElementById('task-rows').innerHTML = html;
+        document.getElementById('task-table-body').innerHTML = '';
+    } else {
+        document.getElementById('task-table-body').innerHTML = `<tr class="empty-row"><td colspan="9">${html}</td></tr>`;
+        document.getElementById('task-rows').innerHTML = '';
+    }
+}
+
 function renderList(tasks) {
     const tbody = document.getElementById('task-table-body');
-    const today = todayStr();
+    const rows = document.getElementById('task-rows');
+    const phone = PHONE_MQ.matches;
+    document.getElementById('list-table').hidden = phone;
+    rows.hidden = !phone;
 
+    if (!tasks.length) {
+        renderListState(hasListFilters()
+            ? stateHtml('empty', 'No matching tasks.', 'Clear filters', 'clearListFilters()')
+            : stateHtml('empty', 'No tasks yet. Press n to add one.'));
+        return;
+    }
+    // Only one layout is in the DOM at a time, so no control id or label is duplicated
+    if (phone) {
+        tbody.innerHTML = '';
+        rows.innerHTML = tasks.map(renderTaskRow).join('');
+        return;
+    }
+    rows.innerHTML = '';
     tbody.innerHTML = tasks.map(t => {
-        const isOverdue = t.due_date && t.due_date < today && t.status !== 'done';
-        const recBadge = t.recurrence ? `<span class="badge-recurrence">\u{1F501} ${esc(formatRecurrence(t.recurrence, t.recurrence_interval))}</span>` : '';
+        const finished = t.status === 'done' || t.status === 'cancelled';
         const isSelected = listSelected.has(t.id);
-        const projectOpts = ['<option value="">None</option>']
-            .concat(projects.map(p => `<option value="${p.id}" ${t.project_id === p.id ? 'selected' : ''}>${esc(p.name)}</option>`)).join('');
-        return `<tr class="${isSelected ? 'selected' : ''}" data-task-id="${t.id}">
-            <td class="col-select"><input type="checkbox" ${isSelected ? 'checked' : ''} onclick="toggleRowSelect(${t.id}, this.checked); event.stopPropagation();"></td>
-            <td>#${t.id}</td>
-            <td><a href="#" onclick="openEditTaskModal(${t.id}); return false;">${esc(t.title)}</a> ${recBadge}</td>
-            <td><span class="badge badge-${t.context}">${t.context}</span></td>
+        const f = fmtDue(t.due_date, finished);
+        const dueBtn = `<button type="button" class="due-cell ${f ? f.cls : 'is-empty'}" ${f ? `title="${f.title}"` : ''} aria-label="Due date of #${t.id}: ${f ? f.text : 'none'}" onclick="editDueInline(this, ${t.id}, '${t.due_date || ''}')">${f ? f.text : 'Add date'}</button>`;
+        return `<tr class="${isSelected ? 'selected' : ''}${finished ? ' is-finished' : ''}" data-task-id="${t.id}">
+            <td class="col-select"><input type="checkbox" ${isSelected ? 'checked' : ''} aria-label="Select #${t.id}" onclick="toggleRowSelect(${t.id}, this.checked); event.stopPropagation();"></td>
+            <td class="col-check">${checkBtn(t)}</td>
+            <td class="col-id">#${t.id}</td>
+            <td class="col-title"><button type="button" class="title-link" onclick="openEditTaskModal(${t.id})">${esc(t.title)}</button>${recurHtml(t)}${tagsHtml(t.tags, 3)}</td>
+            <td>${ctxBadge(t.context)}</td>
             <td class="col-inline-edit">
-                <select class="inline-edit-cell" onchange="inlineUpdate(${t.id}, 'status', this.value, '${t.status}')" onclick="event.stopPropagation()">
+                <select class="inline-edit-cell" aria-label="Status of #${t.id}" onchange="inlineUpdate(${t.id}, 'status', this.value, '${t.status}')" onclick="event.stopPropagation()">
                     ${Object.entries(STATUS_LABELS).map(([k, v]) =>
                         `<option value="${k}" ${k === t.status ? 'selected' : ''}>${v}</option>`).join('')}
                 </select>
             </td>
             <td class="col-inline-edit">
-                <select class="inline-edit-cell" onchange="inlineUpdate(${t.id}, 'priority', this.value, '${t.priority}')" onclick="event.stopPropagation()">
+                <select class="inline-edit-cell prio-select prio-${t.priority}" aria-label="Priority of #${t.id}" onchange="inlineUpdate(${t.id}, 'priority', this.value, '${t.priority}')" onclick="event.stopPropagation()">
                     ${Object.entries(PRIORITY_LABELS).map(([k, v]) =>
                         `<option value="${k}" ${k === t.priority ? 'selected' : ''}>${v}</option>`).join('')}
                 </select>
             </td>
-            <td class="col-inline-edit">
-                <input type="date" class="inline-edit-cell ${isOverdue ? 'due overdue' : ''}" value="${t.due_date || ''}"
-                    onchange="inlineUpdate(${t.id}, 'due_date', this.value || null, '${t.due_date || ''}')"
-                    onclick="event.stopPropagation()">
-            </td>
-            <td>${t.project_name ? esc(t.project_name) : '-'}</td>
-            <td>
-                ${t.status !== 'done' ? `<button class="btn btn-sm btn-success" onclick="markDoneWithUndo(${t.id}); event.stopPropagation();">Done</button>` : ''}
-            </td>
+            <td class="col-due">${dueBtn}</td>
+            <td class="col-project">${t.project_name ? esc(t.project_name) : ''}</td>
         </tr>`;
     }).join('');
+}
+
+// Phone layout: one row per task (check, title, one meta line), tap to open
+function renderTaskRow(t) {
+    const finished = t.status === 'done' || t.status === 'cancelled';
+    const isSelected = listSelected.has(t.id);
+    const statusTxt = t.status !== 'todo' ? `<span class="row-status status-${t.status}">${STATUS_LABELS[t.status] || t.status}</span>` : '';
+    return `<div class="task-row${isSelected ? ' selected' : ''}${finished ? ' is-finished' : ''}" data-task-id="${t.id}" tabindex="0" role="group" aria-label="#${t.id} ${esc(t.title)}"
+            onclick="openEditTaskModal(${t.id})" onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openEditTaskModal(${t.id});}">
+        ${checkBtn(t)}
+        <div class="task-row-main">
+            <div class="task-row-title">${esc(t.title)}</div>
+            <div class="card-meta">${ctxBadge(t.context)}${prioFlag(t.priority)}${dueHtml(t.due_date, finished)}${statusTxt}${recurHtml(t)}${t.project_name ? `<span class="card-project">${esc(t.project_name)}</span>` : ''}<span class="card-id">#${t.id}</span></div>
+        </div>
+        <input type="checkbox" class="row-select" ${isSelected ? 'checked' : ''} aria-label="Select #${t.id}" onclick="event.stopPropagation(); toggleRowSelect(${t.id}, this.checked)">
+    </div>`;
+}
+
+// The due date reads as text; the date picker appears only when you click it
+function editDueInline(btn, id, prev) {
+    const input = document.createElement('input');
+    input.type = 'date';
+    input.value = prev || '';
+    input.className = 'inline-edit-cell';
+    input.setAttribute('aria-label', `Due date of #${id}`);
+    let changed = false;
+    input.addEventListener('change', () => { changed = true; inlineUpdate(id, 'due_date', input.value || null, prev); });
+    input.addEventListener('blur', () => { if (!changed && input.isConnected) input.replaceWith(btn); });
+    input.addEventListener('keydown', e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); input.blur(); } });
+    input.addEventListener('click', e => e.stopPropagation());
+    btn.replaceWith(input);
+    input.focus();
+    try { input.showPicker(); } catch (e) { /* not every browser has showPicker */ }
 }
 
 async function inlineUpdate(taskId, field, newValue, prevValue) {
@@ -1061,17 +1563,17 @@ async function inlineUpdate(taskId, field, newValue, prevValue) {
             method: 'PUT',
             body: JSON.stringify({ [field]: newValue }),
         });
-        showToast(`Updated ${field}`);
-        pushUndo(`Updated ${field}`, async () => {
+        const FIELD = { status: 'Status', priority: 'Priority', due_date: 'Due date' };
+        pushUndo(`${FIELD[field] || field} of #${taskId} restored`, async () => {
             await api(`/tasks/${taskId}`, {
                 method: 'PUT',
                 body: JSON.stringify({ [field]: prevValue || null }),
             });
             reloadCurrentView();
-        });
+        }, { message: `${FIELD[field] || field} of #${taskId} updated` });
         reloadCurrentView();
     } catch (err) {
-        showToast('Failed: ' + err.message);
+        showToast({ message: `Could not update #${taskId}: ${err.message}`, tone: 'error' });
         reloadCurrentView();
     }
 }
@@ -1081,7 +1583,7 @@ function toggleRowSelect(taskId, checked) {
     if (checked) listSelected.add(taskId);
     else listSelected.delete(taskId);
     updateBulkBar();
-    const row = document.querySelector(`#task-table-body tr[data-task-id="${taskId}"]`);
+    const row = document.querySelector(`#list-container [data-task-id="${taskId}"]`);
     if (row) row.classList.toggle('selected', checked);
 }
 
@@ -1091,7 +1593,7 @@ function toggleSelectAll(checkbox) {
     } else {
         listSelected.clear();
     }
-    document.querySelectorAll('#task-table-body tr').forEach(r => {
+    document.querySelectorAll('#list-container [data-task-id]').forEach(r => {
         const id = parseInt(r.dataset.taskId);
         const cb = r.querySelector('input[type="checkbox"]');
         if (cb) cb.checked = listSelected.has(id);
@@ -1104,7 +1606,7 @@ function clearSelection() {
     listSelected.clear();
     const sa = document.getElementById('list-select-all');
     if (sa) sa.checked = false;
-    document.querySelectorAll('#task-table-body tr').forEach(r => {
+    document.querySelectorAll('#list-container [data-task-id]').forEach(r => {
         r.classList.remove('selected');
         const cb = r.querySelector('input[type="checkbox"]');
         if (cb) cb.checked = false;
@@ -1118,10 +1620,12 @@ function updateBulkBar() {
     if (!bar || !count) return;
     if (listSelected.size === 0) {
         bar.classList.remove('visible');
+        document.body.classList.remove('bulk-visible');
         return;
     }
     count.textContent = `${listSelected.size} selected`;
     bar.classList.add('visible');
+    document.body.classList.add('bulk-visible');
 }
 
 async function bulkApplyUpdate(updateFn, label) {
@@ -1132,9 +1636,8 @@ async function bulkApplyUpdate(updateFn, label) {
     listAllTasks.forEach(t => { if (listSelected.has(t.id)) idToTask[t.id] = t; });
     try {
         await Promise.all(ids.map(id => updateFn(id, idToTask[id])));
-        showToast(`${label} ${ids.length} task${ids.length === 1 ? '' : 's'}`);
-        // Push undo: revert to snapshot
-        pushUndo(`${label} ${ids.length}`, async () => {
+        // Undo reverts every task to its snapshot
+        pushUndo(`${plural(ids.length, 'task')} restored`, async () => {
             await Promise.all(ids.map(async id => {
                 const prev = idToTask[id];
                 if (!prev) return;
@@ -1145,11 +1648,12 @@ async function bulkApplyUpdate(updateFn, label) {
                 })});
             }));
             reloadCurrentView();
-        });
+        }, { message: `${label}: ${plural(ids.length, 'task')}` });
         clearSelection();
         reloadCurrentView();
     } catch (err) {
-        showToast('Bulk failed: ' + err.message);
+        showToast({ message: 'Bulk change failed: ' + err.message, tone: 'error' });
+        reloadCurrentView();
     }
 }
 
@@ -1195,50 +1699,64 @@ async function bulkCancel() {
 }
 
 function reloadCurrentView() {
-    if (currentProjectId) openProjectKanban(currentProjectId);
+    if (currentView === 'projects' && currentProjectId) openProjectKanban(currentProjectId);
     else if (currentView === 'board') loadBoard();
     else if (currentView === 'list') loadList();
     else if (currentView === 'projects') loadProjectsList();
     else if (currentView === 'stats') loadStats();
-    else if (currentView === 'review') startReview();
-}
-
-async function deleteTask(id) {
-    if (!confirm('Cancel this task?')) return;
-    const prevTask = await api(`/tasks/${id}`).catch(() => null);
-    await api(`/tasks/${id}`, { method: 'DELETE' });
-    showToast('Task cancelled');
-    if (prevTask) {
-        pushUndo('Cancelled', async () => {
-            await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: prevTask.status }) });
-            reloadCurrentView();
-        });
-    }
-    closeModal();
-    reloadCurrentView();
+    else if (currentView === 'calendar') loadCalendar();
+    else if (currentView === 'inbox') loadInbox();
+    else if (currentView === 'telegram') loadTelegramFeed();
+    else if (currentView === 'review') refreshReviewItem();
 }
 
 async function cancelTaskWithUndo(id) {
-    const prev = (window._boardTasks || []).find(t => t.id === id) || listAllTasks.find(t => t.id === id);
+    const prev = findTaskLocal(id);
     const prevStatus = prev ? prev.status : null;
     await api(`/tasks/${id}`, { method: 'DELETE' });
-    showToast('Task cancelled');
-    pushUndo('Cancelled', async () => {
+    pushUndo(`#${id} restored`, async () => {
         if (prevStatus) {
             await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: prevStatus }) });
             reloadCurrentView();
         }
-    });
+    }, { message: `#${id} cancelled` });
     reloadCurrentView();
 }
 
+// "Cancel task" in the dialog: no confirm box, the toast offers Undo instead
+async function cancelTaskFromModal() {
+    const id = parseInt(document.getElementById('task-edit-id').value, 10);
+    if (!id) return;
+    const prev = await api(`/tasks/${id}`).catch(() => findTaskLocal(id));
+    try {
+        await api(`/tasks/${id}`, { method: 'DELETE' });
+    } catch (e) {
+        showToast({ message: `Could not cancel #${id}: ${e.message}`, tone: 'error' });
+        return;
+    }
+    closeModal();
+    pushUndo(`#${id} restored`, async () => {
+        if (prev) {
+            await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: prev.status }) });
+            reloadCurrentView();
+        }
+    }, { message: `#${id} cancelled` });
+    reloadCurrentView();
+}
+function deleteTask() { return cancelTaskFromModal(); }
+
+function doneMessage(result, id) {
+    let msg = `#${id} done`;
+    if (result && result.next_task_id) msg += `, next one is #${result.next_task_id}`;
+    if (result && result.advanced_parent_id) msg += `, parent #${result.advanced_parent_id} closed too`;
+    else if (result && result.parent_ready_id) msg += `, all subtasks of #${result.parent_ready_id} done`;
+    if (result && result.unblocked_ids && result.unblocked_ids.length) msg += `, unblocked ${result.unblocked_ids.map(i => '#' + i).join(', ')}`;
+    return msg;
+}
+
 function doneToast(result) {
-    let msg = result.next_task_id
-        ? `Task done! Next recurrence: #${result.next_task_id}`
-        : 'Task done';
-    if (result.advanced_parent_id) msg += ` · parent #${result.advanced_parent_id} auto-closed (auto-close tag)`;
-    else if (result.parent_ready_id) msg += ` · all subtasks of #${result.parent_ready_id} done, parent left open`;
-    showToast(msg);
+    const id = result && result.task ? result.task.id : '';
+    showToast({ message: doneMessage(result, id), tone: 'success' });
 }
 
 async function markDone(id) {
@@ -1247,17 +1765,38 @@ async function markDone(id) {
     reloadCurrentView();
 }
 
+// Completing can create things (the next recurrence, an auto-closed parent, unblocked
+// tasks). The toast button only puts this task back, so it says Reopen, not Undo.
 async function markDoneWithUndo(id, prevStatus = null) {
     if (!prevStatus) {
-        const prev = (window._boardTasks || []).find(t => t.id === id) || listAllTasks.find(t => t.id === id);
-        prevStatus = prev ? prev.status : 'todo';
+        const prev = findTaskLocal(id);
+        prevStatus = prev && prev.status !== 'done' ? prev.status : 'todo';
     }
-    const result = await api(`/tasks/${id}/done`, { method: 'POST' });
-    doneToast(result);
-    pushUndo('Marked done', async () => {
+    let result;
+    try {
+        result = await api(`/tasks/${id}/done`, { method: 'POST' });
+    } catch (e) {
+        showToast({ message: `Could not complete #${id}: ${e.message}`, tone: 'error' });
+        return;
+    }
+    pushUndo(`#${id} reopened`, async () => {
         await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: prevStatus }) });
         reloadCurrentView();
-    });
+    }, { message: doneMessage(result, id), actionLabel: 'Reopen', tone: 'success' });
+    reloadCurrentView();
+}
+
+async function reopenTask(id) {
+    try {
+        await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: 'todo' }) });
+    } catch (e) {
+        showToast({ message: `Could not reopen #${id}: ${e.message}`, tone: 'error' });
+        return;
+    }
+    pushUndo(`#${id} done again`, async () => {
+        await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify({ status: 'done' }) });
+        reloadCurrentView();
+    }, { message: `#${id} reopened` });
     reloadCurrentView();
 }
 
@@ -1265,80 +1804,134 @@ async function markDoneWithUndo(id, prevStatus = null) {
 async function snoozeTaskModal(days) {
     const id = document.getElementById('task-edit-id').value;
     if (!id) return;
-    await api(`/tasks/${id}/snooze`, { method: 'POST', body: JSON.stringify({ days }) });
-    showToast(`Snoozed ${days} day${days === 1 ? '' : 's'}`);
     closeModal();
-    reloadCurrentView();
+    try { await snoozeTask(parseInt(id, 10), days); }
+    catch (e) { showToast({ message: 'Snooze failed: ' + e.message, tone: 'error' }); }
 }
 
 // --- Inbox View ---
 async function loadInbox() {
-    const items = await api('/inbox');
     const list = document.getElementById('inbox-list');
-
-    if (!items.length) {
-        list.innerHTML = '<p style="color:var(--text-muted)">Inbox is empty!</p>';
+    let items;
+    try {
+        items = await api('/inbox');
+    } catch (e) {
+        list.innerHTML = e.offline
+            ? stateHtml('info', 'The inbox is not available offline. It loads again when you are back online.')
+            : stateHtml('error', 'Could not load the inbox.', 'Retry', 'loadInbox()');
         return;
     }
-
+    if (!items.length) {
+        list.innerHTML = stateHtml('empty', 'Inbox is empty. Telegram messages the bot is unsure about wait here.');
+        return;
+    }
     list.innerHTML = items.map(item => {
-        let parsed = '';
-        if (item.parsed_json) {
-            try {
-                const p = JSON.parse(item.parsed_json);
-                parsed = `<div class="parsed">
-                    <strong>Parsed:</strong> ${esc(p.title || '?')} |
-                    Context: ${p.context || '?'} |
-                    Priority: ${p.priority || '?'} |
-                    Confidence: ${(p.confidence * 100).toFixed(0)}%
-                </div>`;
-            } catch {}
-        }
-        return `
-            <div class="inbox-item">
-                <div class="raw">"${esc(item.raw_message)}"</div>
-                ${parsed}
-                <div style="display:flex; gap:8px;">
-                    <button class="btn btn-sm btn-success" onclick="approveInbox(${item.id})">Approve</button>
-                    <button class="btn btn-sm btn-outline" onclick="dismissInbox(${item.id})">Dismiss</button>
-                </div>
-            </div>`;
+        let p = null;
+        try { p = item.parsed_json ? JSON.parse(item.parsed_json) : null; } catch { p = null; }
+        const title = p && p.title ? p.title : item.raw_message;
+        const field = (k, v) => `<span class="inbox-field"><span class="k">${k}</span>${v}</span>`;
+        const fields = p ? [
+            field('Context', p.context ? ctxBadge(p.context) : '<span class="muted">none</span>'),
+            field('Priority', p.priority ? prioFlag(p.priority, { showMedium: true }) : '<span class="muted">none</span>'),
+            field('Due', p.due_date ? dueHtml(p.due_date) : '<span class="muted">none</span>'),
+            p.project_name ? field('Project', esc(p.project_name)) : '',
+        ].join('') : '<span class="muted">Not parsed yet</span>';
+        const status = { failed: 'Parsing failed', manual_review: 'Needs your review', pending: 'Waiting' }[item.processing_status] || item.processing_status;
+        const conf = p && typeof p.confidence === 'number' ? `${Math.round(p.confidence * 100)}% sure` : '';
+        return `<article class="inbox-item">
+            <h3 class="inbox-title">${esc(title)}</h3>
+            <div class="inbox-fields">${fields}</div>
+            <blockquote class="inbox-raw">${esc(item.raw_message)}</blockquote>
+            <div class="inbox-foot"><span>${esc(status)}</span>${conf ? `<span>${conf}</span>` : ''}<span>${activityWhen(item.created_at)}</span></div>
+            <div class="inbox-actions">
+                <button type="button" class="btn btn-sm" onclick="approveInbox(${item.id}, this)"><svg class="ico" aria-hidden="true"><use href="#i-check"/></svg>Approve</button>
+                <button type="button" class="btn btn-sm btn-outline" onclick="dismissInbox(${item.id}, this)">Dismiss</button>
+            </div>
+        </article>`;
     }).join('');
 }
 
-async function approveInbox(id) {
-    await api(`/inbox/${id}/approve`, { method: 'POST' });
+function lockInboxItem(btn) {
+    const box = btn && btn.closest('.inbox-actions');
+    if (box) box.querySelectorAll('button').forEach(b => { b.disabled = true; });
+}
+
+async function approveInbox(id, btn) {
+    lockInboxItem(btn);
+    try {
+        const r = await api(`/inbox/${id}/approve`, { method: 'POST' });
+        showToast({ message: r && r.task_id ? `Task #${r.task_id} created` : 'Task created', tone: 'success',
+            action: r && r.task_id ? { label: 'Open', fn: () => openEditTaskModal(r.task_id) } : null });
+    } catch (e) {
+        showToast({ message: 'Approve failed: ' + e.message, tone: 'error' });
+    }
     loadInbox();
 }
 
-async function dismissInbox(id) {
-    await api(`/inbox/${id}/dismiss`, { method: 'POST' });
+async function dismissInbox(id, btn) {
+    lockInboxItem(btn);
+    try {
+        await api(`/inbox/${id}/dismiss`, { method: 'POST' });
+        showToast('Dismissed');
+    } catch (e) {
+        showToast({ message: 'Dismiss failed: ' + e.message, tone: 'error' });
+    }
     loadInbox();
 }
 
-async function reprocessInbox() {
-    await api('/inbox/reprocess', { method: 'POST' });
+async function reprocessInbox(btn) {
+    if (btn) btn.disabled = true;
+    try {
+        const r = await api('/inbox/reprocess', { method: 'POST' });
+        showToast(r && r.detail ? r.detail : 'Retried');
+    } catch (e) {
+        showToast({ message: 'Retry failed: ' + e.message, tone: 'error' });
+    } finally {
+        if (btn) btn.disabled = false;
+    }
     loadInbox();
 }
 
 // --- Telegram Feed View ---
+function parseServerTs(ts) {
+    if (!ts) return null;
+    const iso = String(ts).replace(' ', 'T');
+    const d = new Date(/[Zz+]/.test(iso) || /T\d\d:\d\d:\d\d[+-]/.test(iso) ? iso : iso + 'Z');
+    return isNaN(d.getTime()) ? null : d;
+}
+function dayLabel(ymd) {
+    const n = dayDiff(ymd);
+    return n === 0 ? 'Today' : n === -1 ? 'Yesterday' : fullDate(ymd);
+}
+
 async function loadTelegramFeed() {
-    const items = await api('/telegram-log?limit=100');
     const list = document.getElementById('telegram-list');
-    if (!items.length) {
-        list.innerHTML = '<p style="color:var(--text-muted)">No Telegram messages logged yet.</p>';
+    let items;
+    try {
+        items = await api('/telegram-log?limit=100');
+    } catch (e) {
+        list.innerHTML = e.offline
+            ? stateHtml('info', 'The Telegram feed is not available offline.')
+            : stateHtml('error', 'Could not load the feed.', 'Retry', 'loadTelegramFeed()');
         return;
     }
+    if (!items.length) {
+        list.innerHTML = stateHtml('empty', 'No Telegram messages logged yet.');
+        return;
+    }
+    let lastDay = '';
     list.innerHTML = items.map(m => {
+        const d = parseServerTs(m.created_at);
+        const day = d ? localYmd(d) : '';
+        const sep = day && day !== lastDay ? `<div class="tg-day">${dayLabel(day)}</div>` : '';
+        lastDay = day || lastDay;
         const inbound = m.direction === 'in';
-        const arrow = inbound ? '←' : '→';
-        const cls = inbound ? 'tg-msg tg-in' : 'tg-msg tg-out';
-        return `
-            <div class="${cls}">
+        const time = d ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+        return `${sep}<div class="tg-msg ${inbound ? 'tg-in' : 'tg-out'}">
                 <div class="tg-meta">
-                    <span class="tg-arrow">${arrow}</span>
-                    <span class="tg-time">${esc(m.created_at || '')}</span>
-                    ${m.handler ? `<span class="tg-handler">${esc(m.handler)}</span>` : ''}
+                    <span class="tg-who">${inbound ? 'You' : 'Bot'}</span>
+                    <span class="tg-time">${time}</span>
+                    ${m.handler ? `<details class="tg-tech"><summary>Details</summary><span>Handler: ${esc(m.handler)}</span></details>` : ''}
                 </div>
                 <div class="tg-body">${esc(m.message_text || '')}</div>
             </div>`;
@@ -1467,9 +2060,6 @@ function buildVelocityChart(days, yMax, chartW, chartH) {
     };
     const lineCompletedPath = smoothLine(days.map((d, i) => [xAt(i), yAt(d.completed)]));
     const lineCreatedPath = smoothLine(days.map((d, i) => [xAt(i), yAt(d.created)]));
-    const lastX = xAt(days.length - 1).toFixed(1);
-    const areaCompletedPath = `${lineCompletedPath} L${lastX},${baseY} L${padL},${baseY} Z`;
-    const areaCreatedPath = `${lineCreatedPath} L${lastX},${baseY} L${padL},${baseY} Z`;
 
     // Horizontal gridlines at nice integer steps -> clean y-axis labels
     const tickStep = yMax <= 5 ? 1 : yMax <= 10 ? 2 : yMax <= 20 ? 5 : yMax <= 50 ? 10 : yMax <= 100 ? 20 : Math.ceil(yMax / 50) * 10;
@@ -1499,19 +2089,7 @@ function buildVelocityChart(days, yMax, chartW, chartH) {
     }).join('');
 
     const html = `<svg class="line-chart" viewBox="0 0 ${chartW} ${chartH}">
-        <defs>
-            <linearGradient id="grad-completed" x1="0" y1="0" x2="0" y2="1">
-                <stop class="stop-acc" offset="0%" stop-opacity="0.30"></stop>
-                <stop class="stop-acc" offset="100%" stop-opacity="0"></stop>
-            </linearGradient>
-            <linearGradient id="grad-created" x1="0" y1="0" x2="0" y2="1">
-                <stop class="stop-mut" offset="0%" stop-opacity="0.14"></stop>
-                <stop class="stop-mut" offset="100%" stop-opacity="0"></stop>
-            </linearGradient>
-        </defs>
         ${gridLines}
-        <path class="area" d="${areaCreatedPath}" fill="url(#grad-created)"></path>
-        <path class="area" d="${areaCompletedPath}" fill="url(#grad-completed)"></path>
         <path class="line-created" d="${lineCreatedPath}"></path>
         <path class="line-completed" d="${lineCompletedPath}"></path>
         ${capMarkers}
@@ -1550,30 +2128,30 @@ function observeVelocityPlot() {
 
 // --- Activity feed (attribution: who changed what) ---
 const ACTOR_META = {
-    web: { icon: '🧑', label: 'You (web)' },
-    telegram: { icon: '💬', label: 'You (Telegram)' },
-    claude: { icon: '🤖', label: 'Claude' },
-    device: { icon: '📱', label: 'Device' },
-    lan: { icon: '🏠', label: 'LAN' },
-    anon: { icon: '•', label: 'Unattributed' },
-    system: { icon: '⚙️', label: 'System' },
+    web: { short: 'W', label: 'You (web)' },
+    telegram: { short: 'T', label: 'You (Telegram)' },
+    claude: { short: 'C', label: 'Claude' },
+    device: { short: 'D', label: 'Device' },
+    lan: { short: 'L', label: 'LAN' },
+    anon: { short: '?', label: 'Unknown' },
+    system: { short: 'S', label: 'System' },
+    cron: { short: 'R', label: 'Cron' },
 };
 function actorMeta(actor) {
-    if (!actor) return ACTOR_META.system;
-    if (actor.startsWith('cf:')) return { icon: '🔑', label: actor.slice(3) };
-    return ACTOR_META[actor] || { icon: '🤖', label: actor };
+    if (!actor) return { key: 'system', ...ACTOR_META.system };
+    if (actor.startsWith('cf:')) return { key: 'cf', short: (actor[3] || '?').toUpperCase(), label: actor.slice(3) };
+    if (ACTOR_META[actor]) return { key: actor, ...ACTOR_META[actor] };
+    return { key: 'other', short: actor[0].toUpperCase(), label: actor };
 }
 function activityWhen(ts) {
-    if (!ts) return '';
-    const iso = ts.replace(' ', 'T');
-    const d = new Date(/[Zz+]/.test(iso) ? iso : iso + 'Z');
+    const d = parseServerTs(ts);
+    if (!d) return '';
     const diff = (Date.now() - d.getTime()) / 1000;
-    if (isNaN(diff)) return '';
     if (diff < 60) return 'just now';
     if (diff < 3600) return Math.floor(diff / 60) + 'm ago';
     if (diff < 86400) return Math.floor(diff / 3600) + 'h ago';
     if (diff < 604800) return Math.floor(diff / 86400) + 'd ago';
-    return d.toLocaleDateString();
+    return shortDate(localYmd(d));
 }
 function activityLine(a) {
     const m = actorMeta(a.actor);
@@ -1595,10 +2173,10 @@ function activityLine(a) {
     }
     const title = a.task_title ? esc(a.task_title) : (a.task_id ? '#' + a.task_id : '');
     const taskSpan = a.task_id
-        ? `<span class="activity-task" onclick="navigateTo('list',{search:'#${a.task_id}'})">${title}</span>`
+        ? `<button type="button" class="activity-task" onclick="openEditTaskModal(${a.task_id})">${title}</button>`
         : `<span class="activity-task">${title}</span>`;
     return `<div class="activity-row">
-        <span class="activity-actor" title="${esc(m.label)}">${m.icon}</span>
+        <span class="actor-chip actor-${m.key}" title="${esc(m.label)}" aria-hidden="true">${esc(m.short)}</span>
         <span class="activity-text"><b>${esc(m.label)}</b> ${what} ${taskSpan}</span>
         <span class="activity-when">${activityWhen(a.created_at)}</span>
     </div>`;
@@ -1611,7 +2189,7 @@ async function loadActivityFeed() {
         if (!acts.length) { box.innerHTML = ''; return; }
         box.innerHTML = `
             <div class="chart-card" style="margin-top:16px">
-                <h4>Recent activity <span style="font-weight:400;color:var(--text-muted)">— who changed what</span></h4>
+                <h4>Recent activity <span class="muted">· who changed what</span></h4>
                 <div class="activity-list">${acts.map(activityLine).join('')}</div>
             </div>`;
     } catch (e) {
@@ -1621,8 +2199,14 @@ async function loadActivityFeed() {
 
 async function loadStats() {
     loadActivityFeed();
-    const [stats, velocity] = await Promise.all([api('/stats'), api('/stats/velocity')]);
     const grid = document.getElementById('stats-grid');
+    let stats, velocity;
+    try {
+        [stats, velocity] = await Promise.all([api('/stats'), api('/stats/velocity')]);
+    } catch (e) {
+        grid.innerHTML = stateHtml('error', 'Could not load the dashboard.', 'Retry', 'loadStats()');
+        return;
+    }
 
     const active = stats.total_tasks - (stats.by_status.done || 0);
     const completionRate = stats.total_tasks > 0 ? Math.round(((stats.by_status.done || 0) / stats.total_tasks) * 100) : 0;
@@ -1637,71 +2221,49 @@ async function loadStats() {
     const weekEnd = daysFromNowStr(7);
     const weekAgoCompleted = daysAgoStr(7);
 
-    grid.innerHTML = `
-        <div class="stat-card clickable" onclick="navigateTo('list', { active_only: '1' })">
-            <div class="value">${active}</div>
-            <div class="label">Active Tasks</div>
-        </div>
-        <div class="stat-card danger clickable" onclick="navigateTo('list', { overdue: '1' })">
-            <div class="value">${stats.overdue_count}</div>
-            <div class="label">Overdue</div>
-        </div>
-        <div class="stat-card warning clickable" onclick="navigateTo('list', { due_after: '${today}', due_before: '${weekEnd}', active_only: '1' })">
-            <div class="value">${stats.due_this_week}</div>
-            <div class="label">Due This Week</div>
-        </div>
-        <div class="stat-card success clickable" onclick="navigateTo('list', { status: 'done', completed_after: '${weekAgoCompleted}' })">
-            <div class="value">${stats.completed_this_week}</div>
-            <div class="label">Done This Week</div>
-        </div>
-        <div class="stat-card">
-            <div class="value">${velDay.toFixed(1)}</div>
-            <div class="label">Tasks/Day (7d avg)</div>
-        </div>
-        <div class="stat-card">
-            <div class="value">${velocity.current_streak}d</div>
-            <div class="label">Streak</div>
-        </div>
-        <div class="stat-card">
-            <div class="value">${velocity.avg_cycle_days}d</div>
-            <div class="label">Avg Cycle Time</div>
-        </div>
-        <div class="stat-card">
-            <div class="value">${completionRate}%</div>
-            <div class="label">Completion Rate</div>
-        </div>
-    `;
+    const inProgress = stats.by_status.in_progress || 0;
+    const kpi = (value, label, js, cls = '') =>
+        `<button type="button" class="kpi ${cls}" onclick="${js}"><span class="kpi-value">${value}</span><span class="kpi-label">${label}</span></button>`;
+    grid.innerHTML =
+        kpi(stats.overdue_count, 'Overdue', "navigateTo('list', { overdue: '1' })", stats.overdue_count ? 'kpi-alert' : '') +
+        kpi(stats.due_this_week, 'Due this week', `navigateTo('list', { due_after: '${today}', due_before: '${weekEnd}' })`) +
+        kpi(inProgress, 'In progress', "navigateTo('list', { status: 'in_progress' })") +
+        kpi(stats.completed_this_week, 'Done this week', `navigateTo('list', { status: 'done', completed_after: '${weekAgoCompleted}' })`);
+    document.getElementById('stats-quiet').innerHTML =
+        `<button type="button" class="btn-text" onclick="navigateTo('list', {})">${active} active</button>` +
+        ` · ${velDay.toFixed(1)} done a day (7-day average) · streak ${plural(velocity.current_streak || 0, 'day')}` +
+        ` · cycle time ${plural(velocity.avg_cycle_days || 0, 'day')} · ${completionRate}% of all tasks done`;
 
-    // Today's focus panel
+    // Today's focus: overdue first, then due this week; titles wrap, completion is a check
     const focusEl = document.getElementById('stats-focus');
     if (stats.overdue_count > 0 || stats.due_this_week > 0) {
-        const focusTasks = await api(`/tasks?overdue=true&limit=10`);
-        const dueSoon = await api(`/tasks?due_before=${weekEnd}&limit=10`);
-        const seen = new Set(focusTasks.map(t => t.id));
-        const dueFiltered = dueSoon.filter(t => !seen.has(t.id) && t.status !== 'done' && t.status !== 'cancelled' && t.due_date >= today).slice(0, 5);
-        const items = focusTasks.slice(0, 5).concat(dueFiltered);
+        let overdueTasks = [], dueSoon = [];
+        try {
+            [overdueTasks, dueSoon] = await Promise.all([
+                api(`/tasks?overdue=true&limit=10`),
+                api(`/tasks?due_after=${today}&due_before=${weekEnd}&active_only=true&limit=20`),
+            ]);
+        } catch (e) { /* the panel is optional */ }
+        const seen = new Set(overdueTasks.map(t => t.id));
+        const soon = dueSoon.filter(t => !seen.has(t.id) && t.status !== 'done' && t.status !== 'cancelled')
+            .sort((a, b) => (a.due_date || '').localeCompare(b.due_date || '')).slice(0, 6);
+        const late = overdueTasks.slice(0, 6);
+        window._focusTasks = late.concat(soon);
+        const row = t => `<li class="focus-row" data-task-id="${t.id}">${checkBtn(t)}
+            <div class="focus-main"><button type="button" class="title-link" onclick="openEditTaskModal(${t.id})">${esc(t.title)}</button>
+            <div class="card-meta">${dueHtml(t.due_date)}${prioFlag(t.priority)}${ctxBadge(t.context)}<span class="card-id">#${t.id}</span></div></div></li>`;
         focusEl.innerHTML = `
             <div class="focus-panel">
                 <div class="focus-panel-header">
                     <h3>Today's focus</h3>
-                    <a href="#" onclick="navigateTo('review', { status: 'all_active' }); return false;" style="font-size:12px; color:var(--accent);">Start review &rarr;</a>
+                    <button type="button" class="btn-text" onclick="navigateTo('review', { status: 'all_active' })">Start review →</button>
                 </div>
-                <ul class="focus-list">
-                    ${items.map(t => {
-                        const overdue = t.due_date && t.due_date < today;
-                        return `<li onclick="openEditTaskModal(${t.id})">
-                            <span class="focus-id">#${t.id}</span>
-                            <span class="focus-title">${esc(t.title)}</span>
-                            <span class="badge badge-${t.priority}">${t.priority}</span>
-                            ${t.due_date ? `<span class="focus-due ${overdue ? 'overdue' : ''}">${t.due_date}</span>` : ''}
-                            <button class="btn btn-sm btn-success focus-done" onclick="markDoneWithUndo(${t.id}); event.stopPropagation();">Done</button>
-                        </li>`;
-                    }).join('')}
-                </ul>
-            </div>
-        `;
+                ${late.length ? `<h4 class="focus-group">Overdue</h4><ul class="focus-list">${late.map(row).join('')}</ul>` : ''}
+                ${soon.length ? `<h4 class="focus-group">Due this week</h4><ul class="focus-list">${soon.map(row).join('')}</ul>` : ''}
+            </div>`;
     } else {
-        focusEl.innerHTML = '';
+        window._focusTasks = [];
+        focusEl.innerHTML = `<div class="focus-panel focus-calm">Nothing overdue and nothing due in the next 7 days.</div>`;
     }
 
     // Charts: created vs completed line over 8 weeks
@@ -1736,6 +2298,15 @@ async function loadStats() {
     };
     const yMax = Math.max(Math.min(trueMax, niceCeil(percentile(allVals, 95))), 5);
 
+    // Weekly totals for the data table and the screen-reader summary
+    const weekRows = [];
+    for (let w = 0; w < weeksBack; w++) {
+        const slice = days.slice(w * 7, w * 7 + 7);
+        weekRows.push({ from: slice[0].date, created: slice.reduce((s, d) => s + d.created, 0), completed: slice.reduce((s, d) => s + d.completed, 0) });
+    }
+    const totCreated = weekRows.reduce((s, w) => s + w.created, 0), totCompleted = weekRows.reduce((s, w) => s + w.completed, 0);
+    const chartSummary = `Over the last 8 weeks, ${plural(totCreated, 'task')} created and ${totCompleted} completed.`;
+
     // Velocity line chart is built by fitVelocityChart() after layout (below),
     // sized to fill the card's available height. yMax/trueMax (data-only) feed the legend.
 
@@ -1748,7 +2319,7 @@ async function loadStats() {
     for (let i = 0; i < dayCount; i++) {
         const d = new Date(startDay);
         d.setDate(d.getDate() + i);
-        const ds = d.toISOString().split('T')[0];
+        const ds = localYmd(d);
         const isFuture = ds > todayDs;
         const isToday = ds === todayDs;
         const count = completedMap[ds] || 0;
@@ -1764,8 +2335,8 @@ async function loadStats() {
     const ctxColors = { pro: 'var(--pro)', perso: 'var(--perso)', family: 'var(--family)', community: 'var(--community)' };
     const ctxBars = Object.entries(ctxVel).map(([k, v]) =>
         `<div class="metric-row">
-            <span class="metric-label"><span class="badge badge-${k}">${k}</span></span>
-            <span class="metric-value">${v} tasks</span>
+            <span class="metric-label">${ctxBadge(k)}</span>
+            <span class="metric-value">${plural(v, 'task')}</span>
         </div>
         <div class="progress-bar-bg">
             <div class="progress-bar-fill" style="width:${(v / ctxTotal * 100).toFixed(0)}%;background:${ctxColors[k] || 'var(--accent)'}"></div>
@@ -1775,19 +2346,25 @@ async function loadStats() {
     charts.innerHTML = `
         <div class="charts-row">
             <div class="chart-card chart-card--line">
-                <h4>Created vs Completed (last 8 weeks)</h4>
-                <div class="line-plot"></div>
+                <h4>Created and completed, last 8 weeks</h4>
+                <p class="sr-only">${chartSummary}</p>
+                <div class="line-plot" aria-hidden="true"></div>
                 <div class="velocity-legend">
                     <span class="leg-completed">Completed</span>
                     <span class="leg-created">Created</span>
-                    ${trueMax > yMax ? `<span class="leg-note">▲ spike clamped (axis max ${yMax})</span>` : ''}
-                    <span style="margin-left:auto; font-weight:600;">Week: ${velWeek} &nbsp; Month: ${velMonth}</span>
+                    ${trueMax > yMax ? `<span class="leg-note">A spike above ${yMax} is cut off at the top</span>` : ''}
+                    <span class="leg-totals">This week ${velWeek} · this month ${velMonth}</span>
                 </div>
+                <details class="chart-data">
+                    <summary>Show the numbers</summary>
+                    <table class="data-table"><thead><tr><th>Week from</th><th>Created</th><th>Completed</th></tr></thead>
+                    <tbody>${weekRows.map(w => `<tr><td>${shortDate(w.from)}</td><td>${w.created}</td><td>${w.completed}</td></tr>`).join('')}</tbody></table>
+                </details>
             </div>
             <div class="chart-card">
-                <h4>Activity Heatmap (8 weeks)</h4>
+                <h4>Completed per day, 8 weeks</h4>
                 <div class="heatmap-grid">${heatDays.join('')}</div>
-                <div style="display:flex;justify-content:space-between;margin-top:8px;font-size:10px;color:var(--text-muted);">
+                <div class="heatmap-legend">
                     <span>Less</span>
                     <div style="display:flex;gap:3px;">
                         <div class="heatmap-cell" style="width:12px;height:12px;"></div>
@@ -1810,33 +2387,34 @@ async function loadStats() {
 
     const details = document.getElementById('stats-details');
     const statusOrder = ['todo', 'in_progress', 'backlog', 'blocked', 'done', 'cancelled'];
-    const statusColors = { todo: 'var(--accent)', in_progress: 'var(--high)', backlog: 'var(--text-muted)', blocked: 'var(--critical)', done: 'var(--done)', cancelled: 'var(--low)' };
+    const statusColors = { todo: 'var(--status-todo)', in_progress: 'var(--status-in-progress)', backlog: 'var(--status-backlog)', blocked: 'var(--status-blocked)', done: 'var(--done)', cancelled: 'var(--status-cancelled)' };
 
+    const PRIO_ORDER = ['critical', 'high', 'medium', 'low', 'someday'];
     details.innerHTML = `
-        <div style="display:grid; grid-template-columns: 1fr 1fr 1fr; gap: 16px; margin-top: 16px;">
+        <div class="details-grid">
             <div class="chart-card">
-                <h4>By Status</h4>
+                <h4>By status</h4>
                 ${statusOrder.filter(s => stats.by_status[s]).map(s =>
-                    `<div class="metric-row" style="cursor:pointer" onclick="navigateTo('list', { status: '${s}' })">
+                    `<button type="button" class="metric-row metric-btn" onclick="navigateTo('list', { status: '${s}' })">
                         <span class="metric-label">${STATUS_LABELS[s]}</span>
                         <span class="metric-value">${stats.by_status[s]}</span>
-                    </div>
+                    </button>
                     <div class="progress-bar-bg">
                         <div class="progress-bar-fill" style="width:${(stats.by_status[s] / stats.total_tasks * 100).toFixed(0)}%;background:${statusColors[s] || 'var(--accent)'}"></div>
                     </div>`
                 ).join('')}
             </div>
             <div class="chart-card">
-                <h4>Completed by Context (30d)</h4>
-                ${ctxBars || '<div style="color:var(--text-muted);font-size:13px;">No completions in last 30 days</div>'}
+                <h4>Completed by context, 30 days</h4>
+                ${ctxBars || '<div class="muted">Nothing completed in the last 30 days.</div>'}
             </div>
             <div class="chart-card">
-                <h4>By Priority (active)</h4>
-                ${Object.entries(stats.by_priority).map(([k, v]) =>
-                    `<div class="metric-row" style="cursor:pointer" onclick="navigateTo('list', { priority: '${k}' })">
-                        <span class="metric-label"><span class="badge badge-${k}">${k}</span></span>
-                        <span class="metric-value">${v}</span>
-                    </div>`
+                <h4>Open tasks by priority</h4>
+                ${PRIO_ORDER.filter(k => stats.by_priority[k]).map(k =>
+                    `<button type="button" class="metric-row metric-btn" onclick="navigateTo('list', { priority: '${k}' })">
+                        <span class="metric-label">${prioFlag(k, { showMedium: true })}</span>
+                        <span class="metric-value">${stats.by_priority[k]}</span>
+                    </button>`
                 ).join('')}
             </div>
         </div>
@@ -1846,20 +2424,40 @@ async function loadStats() {
 // --- Export ---
 let exportContent = '';
 
-async function generateExport() {
-    const data = await api('/export/summary');
-    exportContent = data.summary;
-    document.getElementById('export-preview').textContent = exportContent;
+function setExportButtons(on) {
+    ['export-copy-btn', 'export-download-btn'].forEach(id => { const b = document.getElementById(id); if (b) b.disabled = !on; });
 }
 
-function copyExport() {
-    if (!exportContent) { showToast('Generate a summary first'); return; }
-    navigator.clipboard.writeText(exportContent);
-    showToast('Copied to clipboard!');
+async function generateExport(btn) {
+    const pre = document.getElementById('export-preview');
+    if (btn) btn.disabled = true;
+    pre.textContent = 'Generating…';
+    try {
+        const data = await api('/export/summary');
+        exportContent = data.summary;
+        pre.textContent = exportContent;
+        setExportButtons(true);
+    } catch (e) {
+        exportContent = '';
+        pre.textContent = e.offline ? 'The summary needs a connection.' : `Could not generate the summary: ${e.message}`;
+        setExportButtons(false);
+    } finally {
+        if (btn) btn.disabled = false;
+    }
+}
+
+async function copyExport() {
+    if (!exportContent) return;
+    try {
+        await navigator.clipboard.writeText(exportContent);
+        showToast({ message: 'Copied to the clipboard', tone: 'success' });
+    } catch (e) {
+        showToast({ message: 'Copy failed: ' + e.message, tone: 'error' });
+    }
 }
 
 function downloadExport() {
-    if (!exportContent) { showToast('Generate a summary first'); return; }
+    if (!exportContent) return;
     const blob = new Blob([exportContent], { type: 'text/markdown' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -1886,65 +2484,115 @@ async function downloadVaultZip() {
         a.click();
         a.remove();
         URL.revokeObjectURL(url);
-        showToast('Downloaded Markdown vault');
+        showToast({ message: 'Markdown vault downloaded', tone: 'success' });
     } catch (e) {
-        showToast('Export failed: ' + e.message);
+        showToast({ message: 'Export failed: ' + e.message, tone: 'error' });
     }
 }
 
-// --- Task Modal ---
+// --- Dialogs (native <dialog>: focus stays inside, Esc and the backdrop close it) ---
+let modalReturnFocus = null;
+function activeModal() { return document.querySelector('dialog.modal[open]'); }
+function openDialog(id) {
+    const d = document.getElementById(id);
+    if (!d || d.open) return;
+    const a = document.activeElement;
+    const holder = a && a.closest ? a.closest('[data-task-id]') : null;
+    modalReturnFocus = a && a !== document.body ? { el: a, taskId: holder ? holder.dataset.taskId : null } : null;
+    d.showModal();
+}
+function closeDialog(id) {
+    const d = document.getElementById(id);
+    if (d && d.open) d.close();
+}
+// After a save the board re-renders, so the card that opened the dialog may be a new
+// element: fall back to the card with the same task number.
+function restoreFocusAfterDialog() {
+    const r = modalReturnFocus;
+    modalReturnFocus = null;
+    if (!r || activeModal()) return;
+    setTimeout(() => {
+        if (r.el && r.el.isConnected) { r.el.focus(); return; }
+        if (r.taskId) {
+            const el = document.querySelector(`.card[data-task-id="${r.taskId}"], .task-row[data-task-id="${r.taskId}"], tr[data-task-id="${r.taskId}"] .title-link`);
+            if (el) el.focus();
+        }
+    }, 60);
+}
+
+function syncRecurrenceUI() {
+    const rec = document.getElementById('task-recurrence').value;
+    const every = document.getElementById('recur-every');
+    if (every) every.hidden = !rec;
+    const n = parseInt(document.getElementById('task-recurrence-interval').value || '1', 10);
+    const unit = RECURRENCE_UNIT_PLURAL[rec] || '';
+    document.getElementById('recur-unit').textContent = n > 1 ? unit : unit.replace(/s$/, '');
+}
+
+function fillTaskForm(t) {
+    document.getElementById('task-edit-id').value = t.id || '';
+    document.getElementById('task-title').value = t.title || '';
+    document.getElementById('task-description').value = t.description || '';
+    document.getElementById('task-context').value = t.context || 'perso';
+    document.getElementById('task-priority').value = t.priority || 'medium';
+    document.getElementById('task-status').value = t.status || 'backlog';
+    document.getElementById('task-due-date').value = t.due_date || '';
+    document.getElementById('task-project').value = t.project_id || '';
+    document.getElementById('task-assigned').value = t.assigned_to || '';
+    document.getElementById('task-tags').value = (t.tags || []).join(', ');
+    document.getElementById('task-recurrence').value = t.recurrence || '';
+    document.getElementById('task-recurrence-interval').value = t.recurrence_interval || '';
+    setFieldError('task-title', false);
+    syncRecurrenceUI();
+    autoGrow(document.getElementById('task-description'));
+}
+
 function openNewTaskModal() {
-    document.getElementById('modal-title').textContent = 'New Task';
-    document.getElementById('task-edit-id').value = '';
-    document.getElementById('task-title').value = '';
-    document.getElementById('task-description').value = '';
-    document.getElementById('task-context').value = 'perso';
-    document.getElementById('task-priority').value = 'medium';
-    document.getElementById('task-status').value = 'backlog';
-    document.getElementById('task-due-date').value = '';
-    document.getElementById('task-project').value = '';
-    document.getElementById('task-assigned').value = '';
-    document.getElementById('task-tags').value = '';
-    document.getElementById('task-recurrence').value = '';
-    document.getElementById('task-recurrence-interval').value = '';
-    document.getElementById('task-notes-section').style.display = 'none';
-    document.getElementById('task-links-section').style.display = 'none';
-    document.getElementById('task-snooze-row').style.display = 'none';
+    closeCardMenu();
+    fillTaskForm({});
+    document.getElementById('modal-title').textContent = 'New task';
+    ['task-notes-section', 'task-links-section', 'task-snooze-row'].forEach(id => {
+        document.getElementById(id).style.display = 'none';
+    });
     document.getElementById('task-notes-list').innerHTML = '';
     document.getElementById('task-note-input').value = '';
-    document.getElementById('modal-delete-btn').style.display = 'none';
-    document.getElementById('task-modal').classList.add('active');
-    setTimeout(() => document.getElementById('task-title').focus(), 0);
+    document.getElementById('modal-delete-btn').hidden = true;
+    openDialog('task-modal');
+    document.getElementById('task-modal-body').scrollTop = 0;
+    document.getElementById('task-title').focus();
 }
 
 async function openEditTaskModal(id) {
-    const task = await api(`/tasks/${id}`);
-    document.getElementById('modal-title').textContent = `Edit Task #${id}`;
-    document.getElementById('task-edit-id').value = id;
-    document.getElementById('task-title').value = task.title;
-    document.getElementById('task-description').value = task.description || '';
-    document.getElementById('task-context').value = task.context;
-    document.getElementById('task-priority').value = task.priority;
-    document.getElementById('task-status').value = task.status;
-    document.getElementById('task-due-date').value = task.due_date || '';
-    document.getElementById('task-project').value = task.project_id || '';
-    document.getElementById('task-assigned').value = task.assigned_to || '';
-    document.getElementById('task-tags').value = (task.tags || []).join(', ');
-    document.getElementById('task-recurrence').value = task.recurrence || '';
-    document.getElementById('task-recurrence-interval').value = task.recurrence_interval || '';
-    document.getElementById('task-notes-section').style.display = '';
-    document.getElementById('task-links-section').style.display = '';
+    closeCardMenu();
+    let task = null;
+    try {
+        task = await api(`/tasks/${id}`);
+    } catch (e) {
+        task = findTaskLocal(id);
+        if (!task) { showToast({ message: `Could not open #${id}: ${e.message}`, tone: 'error' }); return; }
+    }
+    fillTaskForm(task);
+    document.getElementById('modal-title').textContent = `Task #${id}`;
+    ['task-notes-section', 'task-links-section'].forEach(s => { document.getElementById(s).style.display = ''; });
     document.getElementById('task-snooze-row').style.display = '';
+    document.getElementById('task-notes-list').innerHTML = '<p class="muted small">Loading notes…</p>';
+    document.getElementById('task-links-list').innerHTML = '';
     document.getElementById('task-note-input').value = '';
     document.getElementById('task-link-target').value = '';
-    document.getElementById('modal-delete-btn').style.display = 'inline-block';
-    await loadNotes(id);
-    await loadTaskLinks(id);
-    document.getElementById('task-modal').classList.add('active');
+    document.getElementById('modal-delete-btn').hidden = task.status === 'cancelled';
+    openDialog('task-modal');
+    document.getElementById('task-modal-body').scrollTop = 0;
+    // On a phone, focusing the title would pop the keyboard over the task
+    const titleEl = document.getElementById('modal-title');
+    titleEl.tabIndex = -1;
+    if (PHONE_MQ.matches) titleEl.focus(); else document.getElementById('task-title').focus();
+    // The dialog is usable at once; notes and links fill in as they arrive
+    loadNotes(id).catch(() => { document.getElementById('task-notes-list').innerHTML = '<p class="muted small">Notes are not available right now.</p>'; });
+    loadTaskLinks(id).catch(() => {});
 }
 
 function closeModal() {
-    document.getElementById('task-modal').classList.remove('active');
+    closeDialog('task-modal');
 }
 
 // --- Task links / dependencies ---
@@ -1956,7 +2604,7 @@ async function loadTaskLinks(taskId) {
     try { links = await api(`/tasks/${taskId}/links`); }
     catch (e) { list.innerHTML = ''; return; }
     if (!links.length) {
-        list.innerHTML = '<p style="color:var(--text-muted); font-size:12px; margin-bottom:8px;">No links yet.</p>';
+        list.innerHTML = '<p class="muted small">No links yet.</p>';
         return;
     }
     list.innerHTML = links.map(l => {
@@ -1966,8 +2614,8 @@ async function loadTaskLinks(taskId) {
         const done = l.other_status === 'done' || l.other_status === 'cancelled';
         return `<div class="link-item">
             <span class="link-verb">${verb}</span>
-            <span class="link-target${done ? ' link-done' : ''}" onclick="navigateTo('list',{search:'#${l.other_task_id}'})">#${l.other_task_id} ${esc(l.other_title || '')}</span>
-            <button class="note-delete" onclick="removeLink(${l.id})" title="Remove">&times;</button>
+            <button type="button" class="link-target${done ? ' link-done' : ''}" onclick="openEditTaskModal(${l.other_task_id})">#${l.other_task_id} ${esc(l.other_title || '')}</button>
+            <button type="button" class="note-delete" onclick="removeLink(${l.id})" aria-label="Remove link to #${l.other_task_id}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
         </div>`;
     }).join('');
 }
@@ -1975,20 +2623,20 @@ async function addLink() {
     const taskId = document.getElementById('task-edit-id').value;
     const target = parseInt(document.getElementById('task-link-target').value, 10);
     const type = document.getElementById('task-link-type').value;
-    if (!taskId || !target) { showToast('Enter a task #id to link'); return; }
+    if (!taskId || !target) { showToast({ message: 'Type the number of the task to link', tone: 'warning' }); return; }
     try {
         await api(`/tasks/${taskId}/links`, { method: 'POST', body: JSON.stringify({ to_task_id: target, link_type: type }) });
         document.getElementById('task-link-target').value = '';
         await loadTaskLinks(taskId);
         showToast('Linked');
-    } catch (e) { showToast('Link failed: ' + e.message); }
+    } catch (e) { showToast({ message: 'Link failed: ' + e.message, tone: 'error' }); }
 }
 async function removeLink(linkId) {
     const taskId = document.getElementById('task-edit-id').value;
     try {
         await api(`/tasks/${taskId}/links/${linkId}`, { method: 'DELETE' });
         await loadTaskLinks(taskId);
-    } catch (e) { showToast('Remove failed: ' + e.message); }
+    } catch (e) { showToast({ message: 'Remove failed: ' + e.message, tone: 'error' }); }
 }
 
 // --- Notes ---
@@ -1996,19 +2644,22 @@ async function loadNotes(taskId) {
     const notes = await api(`/notes?task_id=${taskId}`);
     const list = document.getElementById('task-notes-list');
     if (!notes.length) {
-        list.innerHTML = '<p style="color:var(--text-muted); font-size:12px; margin-bottom:8px;">No notes yet.</p>';
+        list.innerHTML = '<p class="muted small">No notes yet.</p>';
         return;
     }
-    list.innerHTML = notes.map(n => {
-        const date = new Date(n.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        return `<div class="note-item">
-            <div>
-                <div class="note-content">${esc(n.content)}</div>
-                <div class="note-meta">${date} &middot; ${n.source}</div>
-            </div>
-            <button class="note-delete" onclick="deleteNote(${n.id})" title="Delete">&times;</button>
-        </div>`;
-    }).join('');
+    list.innerHTML = notes.map(n => noteHtml(n, 'deleteNote')).join('');
+}
+
+function noteHtml(n, deleteFn) {
+    const d = parseServerTs(n.created_at);
+    const date = d ? `${shortDate(localYmd(d))}, ${d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : '';
+    return `<div class="note-item">
+        <div>
+            <div class="note-content">${esc(n.content)}</div>
+            <div class="note-meta">${date} · ${esc(n.source)}</div>
+        </div>
+        <button type="button" class="note-delete" onclick="${deleteFn}(${n.id})" aria-label="Delete note"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+    </div>`;
 }
 
 async function addNote() {
@@ -2030,7 +2681,9 @@ async function deleteNote(noteId) {
     if (taskId) await loadNotes(taskId);
 }
 
+let savingTask = false;
 async function saveTask() {
+    if (savingTask) return;
     const id = document.getElementById('task-edit-id').value;
     const body = {
         title: document.getElementById('task-title').value.trim(),
@@ -2045,54 +2698,72 @@ async function saveTask() {
         recurrence: document.getElementById('task-recurrence').value || null,
         recurrence_interval: document.getElementById('task-recurrence-interval').value ? parseInt(document.getElementById('task-recurrence-interval').value) : null,
     };
+    if (!body.recurrence) body.recurrence_interval = null;
 
-    if (!body.title) { showToast('Title is required'); return; }
-
-    if (id) {
-        await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(body) });
-        showToast('Task updated');
-    } else {
-        await api('/tasks', { method: 'POST', body: JSON.stringify(body) });
-        showToast('Task created');
+    if (!body.title) {
+        setFieldError('task-title', true);
+        document.getElementById('task-title').focus();
+        return;
     }
 
-    closeModal();
-    reloadCurrentView();
+    const btn = document.getElementById('task-save-btn');
+    savingTask = true;
+    btn.disabled = true;
+    try {
+        if (id) {
+            await api(`/tasks/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+            showToast({ message: `#${id} saved`, tone: 'success' });
+        } else {
+            const created = await api('/tasks', { method: 'POST', body: JSON.stringify(body) });
+            showToast({ message: created && created.id > 0 ? `Created #${created.id}` : 'Created (saved on this device)', tone: 'success' });
+        }
+        closeModal();
+        reloadCurrentView();   // in Review this refreshes the item in place, no restart
+    } catch (e) {
+        showToast({ message: 'Save failed: ' + e.message, tone: 'error' });
+    } finally {
+        savingTask = false;
+        btn.disabled = false;
+    }
 }
 
 // --- Projects View ---
 let currentProjectId = null;
 
-function renderProjectCard(p) {
+function renderProjectCard(p, dup = new Set()) {
     const total = p.total_tasks || 0;
     const done = p.done_tasks || 0;
+    const active = p.task_count || 0;
     const pct = total > 0 ? Math.round((done / total) * 100) : 0;
-    const isComplete = pct === 100 && total > 0;
-
+    const progress = total
+        ? `<div class="project-progress">
+               <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${done}" aria-label="${done} of ${total} done">
+                   <div class="progress-bar-fill${pct === 100 ? ' complete' : ''}" style="width:${pct}%"></div>
+               </div>
+               <span class="project-counts">${done}/${total} done · ${active} active</span>
+           </div>`
+        : `<div class="project-progress project-empty">No tasks yet · <button type="button" class="btn-text" onclick="event.stopPropagation(); openNewTaskInProjectId(${p.id})">Add a task</button></div>`;
     return `
-    <div class="project-card" onclick="openProjectKanban(${p.id}); event.stopPropagation();">
-        <div class="project-card-header">
-            <span class="project-card-name">${esc(p.name)}</span>
-            <span class="badge badge-${p.context}">${p.context}</span>
-            <button class="btn btn-sm btn-outline" onclick="openEditProjectModal(${p.id}); event.stopPropagation();" title="Edit">Edit</button>
+    <div class="project-card" tabindex="0" role="group" aria-label="${esc(p.name)}" onclick="openProjectKanban(${p.id})"
+         onkeydown="if(event.target===this&&(event.key==='Enter'||event.key===' ')){event.preventDefault();openProjectKanban(${p.id});}">
+        <div class="project-card-main">
+            <div class="project-card-header">
+                <span class="project-card-name">${esc(p.name)}${dup.has((p.name || '').toLowerCase()) ? ` <span class="card-id">#${p.id}</span>` : ''}</span>
+                ${ctxBadge(p.context)}
+            </div>
+            ${p.description ? `<div class="project-card-desc">${esc(p.description)}</div>` : ''}
         </div>
-        ${p.description ? `<div class="project-card-desc">${esc(p.description)}</div>` : ''}
-        <div class="progress-bar">
-            <div class="progress-bar-fill${isComplete ? ' complete' : ''}" style="width:${pct}%"></div>
-        </div>
-        <div class="project-card-stats">
-            <span>${done}/${total} tasks done &middot; ${p.task_count} active</span>
-            <span class="pct">${pct}%</span>
-        </div>
+        ${progress}
+        <button type="button" class="btn btn-sm btn-outline project-edit" onclick="openEditProjectModal(${p.id}); event.stopPropagation();" aria-label="Edit ${esc(p.name)}">Edit</button>
     </div>`;
 }
 
-function renderProjectGroup(title, projs) {
+function renderProjectGroup(title, projs, dup) {
     if (!projs.length) return '';
     return `
     <div class="project-group">
         <h3 class="project-group-title">${title} <span class="project-group-count">${projs.length}</span></h3>
-        ${projs.map(renderProjectCard).join('')}
+        ${projs.map(p => renderProjectCard(p, dup)).join('')}
     </div>`;
 }
 
@@ -2104,13 +2775,22 @@ async function loadProjectsList() {
     if (ctx) params.set('context', ctx);
     if (statusFilter) params.set('status', statusFilter);
 
-    const projs = await api(`/projects?${params}`);
     const container = document.getElementById('projects-list');
-
-    if (!projs.length) {
-        container.innerHTML = '<p style="color:var(--text-muted)">No projects found.</p>';
+    let projs;
+    try {
+        projs = await api(`/projects?${params}`);
+    } catch (e) {
+        container.innerHTML = stateHtml('error', 'Could not load projects.', 'Retry', 'loadProjectsList()');
         return;
     }
+
+    if (!projs.length) {
+        container.innerHTML = (ctx || statusFilter)
+            ? stateHtml('empty', 'No projects match these filters.')
+            : stateHtml('empty', 'No projects yet.', 'New project', 'openNewProjectModal()');
+        return;
+    }
+    const dup = duplicateProjectNames(projs);
 
     const active = projs.filter(p => p.status === 'active');
     const onHold = projs.filter(p => p.status === 'on_hold');
@@ -2119,11 +2799,11 @@ async function loadProjectsList() {
     const archived = projs.filter(p => p.status === 'archived');
 
     container.innerHTML =
-        renderProjectGroup('Active', active) +
-        renderProjectGroup('On Hold', onHold) +
-        renderProjectGroup('Sustainment', sustainment) +
-        renderProjectGroup('Completed', completed) +
-        renderProjectGroup('Archived', archived);
+        renderProjectGroup('Active', active, dup) +
+        renderProjectGroup('On hold', onHold, dup) +
+        renderProjectGroup('Sustainment', sustainment, dup) +
+        renderProjectGroup('Completed', completed, dup) +
+        renderProjectGroup('Archived', archived, dup);
 }
 
 async function openProjectKanban(projectId) {
@@ -2138,8 +2818,9 @@ async function openProjectKanban(projectId) {
     document.getElementById('project-kanban-title').textContent = proj.name;
 
     const tasks = await api(`/projects/${projectId}/tasks`);
+    window._projectTasks = tasks;
     const statuses = ['backlog', 'todo', 'in_progress', 'blocked', 'done'];
-    const labels = { backlog: 'Backlog', todo: 'To Do', in_progress: 'In Progress', blocked: 'Blocked', done: 'Done' };
+    const labels = { backlog: 'Backlog', todo: 'To do', in_progress: 'In progress', blocked: 'Blocked', done: 'Done' };
 
     const board = document.getElementById('project-kanban-board');
     // Keep the place only when re-rendering the same project (a change made on it).
@@ -2149,9 +2830,9 @@ async function openProjectKanban(projectId) {
         const col = tasks.filter(t => t.status === s);
         return `
             <div class="column">
-                <div class="column-header">${labels[s]} <span class="count">${col.length}</span></div>
+                <div class="column-header"><span class="column-title">${labels[s]}</span><span class="count">${col.length}</span></div>
                 <div class="column-body" data-status="${s}">
-                    ${col.map(t => renderCard(t)).join('')}
+                    ${col.map(t => renderCard(t)).join('') || '<div class="column-empty">Nothing here</div>'}
                 </div>
             </div>`;
     }).join('');
@@ -2160,24 +2841,30 @@ async function openProjectKanban(projectId) {
     initBoardDragDrop();
 }
 
-function openNewTaskInProject() {
+function openNewTaskInProject() { openNewTaskInProjectId(currentProjectId); }
+
+function openNewTaskInProjectId(pid) {
     openNewTaskModal();
-    document.getElementById('task-project').value = currentProjectId;
-    const proj = projects.find(p => p.id === currentProjectId);
+    document.getElementById('task-project').value = pid;
+    const proj = projects.find(p => p.id === pid);
     if (proj) document.getElementById('task-context').value = proj.context;
     document.getElementById('task-status').value = 'todo';
 }
 
-function closeProjectKanban() {
+function resetProjectKanbanView() {
     document.getElementById('project-kanban').style.display = 'none';
     document.getElementById('projects-list').style.display = '';
     document.querySelector('#view-projects > .toolbar').style.display = '';
     currentProjectId = null;
+}
+
+function closeProjectKanban() {
+    resetProjectKanbanView();
     loadProjectsList();
 }
 
 function openNewProjectModal() {
-    document.getElementById('project-modal-title').textContent = 'New Project';
+    document.getElementById('project-modal-title').textContent = 'New project';
     document.getElementById('project-edit-id').value = '';
     document.getElementById('project-name').value = '';
     document.getElementById('project-description').value = '';
@@ -2186,7 +2873,9 @@ function openNewProjectModal() {
     document.getElementById('project-notes-section').style.display = 'none';
     document.getElementById('project-notes-list').innerHTML = '';
     document.getElementById('project-note-input').value = '';
-    document.getElementById('project-modal').classList.add('active');
+    setFieldError('project-name', false);
+    openDialog('project-modal');
+    document.getElementById('project-name').focus();
 }
 
 async function openEditProjectModal(id) {
@@ -2194,7 +2883,7 @@ async function openEditProjectModal(id) {
     const proj = projs.find(p => p.id === id);
     if (!proj) return;
 
-    document.getElementById('project-modal-title').textContent = `Edit: ${proj.name}`;
+    document.getElementById('project-modal-title').textContent = 'Edit project';
     document.getElementById('project-edit-id').value = id;
     document.getElementById('project-name').value = proj.name;
     document.getElementById('project-description').value = proj.description || '';
@@ -2202,12 +2891,15 @@ async function openEditProjectModal(id) {
     document.getElementById('project-status').value = proj.status;
     document.getElementById('project-notes-section').style.display = '';
     document.getElementById('project-note-input').value = '';
-    await loadProjectNotes(id);
-    document.getElementById('project-modal').classList.add('active');
+    setFieldError('project-name', false);
+    autoGrow(document.getElementById('project-description'));
+    document.getElementById('project-notes-list').innerHTML = '<p class="muted small">Loading notes…</p>';
+    openDialog('project-modal');
+    loadProjectNotes(id).catch(() => {});
 }
 
 function closeProjectModal() {
-    document.getElementById('project-modal').classList.remove('active');
+    closeDialog('project-modal');
 }
 
 async function saveProject() {
@@ -2219,36 +2911,35 @@ async function saveProject() {
         status: document.getElementById('project-status').value,
     };
 
-    if (!body.name) { showToast('Name is required'); return; }
+    if (!body.name) { setFieldError('project-name', true); document.getElementById('project-name').focus(); return; }
 
-    if (id) {
-        await api(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(body) });
-    } else {
-        await api('/projects', { method: 'POST', body: JSON.stringify(body) });
+    const btn = document.getElementById('project-save-btn');
+    btn.disabled = true;
+    try {
+        if (id) {
+            await api(`/projects/${id}`, { method: 'PUT', body: JSON.stringify(body) });
+        } else {
+            await api('/projects', { method: 'POST', body: JSON.stringify(body) });
+        }
+        showToast({ message: `Project ${id ? 'saved' : 'created'}`, tone: 'success' });
+        closeProjectModal();
+        if (currentProjectId) openProjectKanban(currentProjectId); else loadProjectsList();
+        loadProjects();
+    } catch (e) {
+        showToast({ message: 'Save failed: ' + e.message, tone: 'error' });
+    } finally {
+        btn.disabled = false;
     }
-
-    closeProjectModal();
-    loadProjectsList();
-    loadProjects();
 }
 
 async function loadProjectNotes(projectId) {
     const notes = await api(`/notes?project_id=${projectId}`);
     const list = document.getElementById('project-notes-list');
     if (!notes.length) {
-        list.innerHTML = '<p style="color:var(--text-muted); font-size:12px; margin-bottom:8px;">No notes yet.</p>';
+        list.innerHTML = '<p class="muted small">No notes yet.</p>';
         return;
     }
-    list.innerHTML = notes.map(n => {
-        const date = new Date(n.created_at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-        return `<div class="note-item">
-            <div>
-                <div class="note-content">${esc(n.content)}</div>
-                <div class="note-meta">${date} &middot; ${n.source}</div>
-            </div>
-            <button class="note-delete" onclick="deleteProjectNote(${n.id})" title="Delete">&times;</button>
-        </div>`;
-    }).join('');
+    list.innerHTML = notes.map(n => noteHtml(n, 'deleteProjectNote')).join('');
 }
 
 async function addProjectNote() {
@@ -2276,13 +2967,14 @@ let reviewIndex = 0;
 let reviewStats = { keep: 0, someday: 0, snooze: 0, dismiss: 0, done: 0, skipped: 0 };
 let reviewLastDecision = null; // { taskId, action, prevState }
 
-function loadReviewFilters() {
-    try {
-        const saved = JSON.parse(localStorage.getItem('reviewFilters') || '{}');
-        document.getElementById('review-filter-context').value = saved.context || '';
-        document.getElementById('review-filter-status').value = saved.status || 'backlog';
-        document.getElementById('review-filter-age').value = saved.age || '';
-    } catch {}
+function loadReviewFilters(params = {}) {
+    let saved = {};
+    try { saved = JSON.parse(localStorage.getItem('reviewFilters') || '{}'); } catch { saved = {}; }
+    document.getElementById('review-filter-context').value = params.context ?? saved.context ?? '';
+    document.getElementById('review-filter-status').value = params.status ?? saved.status ?? 'backlog';
+    document.getElementById('review-filter-age').value = params.age ?? saved.age ?? '';
+    // A link such as the dashboard's "Start review" sets the filter, and it sticks
+    if (params.context !== undefined || params.status !== undefined || params.age !== undefined) saveReviewFilters();
 }
 
 function saveReviewFilters() {
@@ -2345,7 +3037,7 @@ function renderReview() {
         done.style.display = '';
         const total = reviewStats.keep + reviewStats.someday + reviewStats.snooze + reviewStats.dismiss + reviewStats.done;
         document.getElementById('review-done-stats').textContent =
-            `Reviewed ${total} task${total === 1 ? '' : 's'}: ${reviewStats.keep} kept, ${reviewStats.someday} → someday, ${reviewStats.snooze} snoozed, ${reviewStats.dismiss} dismissed, ${reviewStats.done} done.`;
+            `Reviewed ${plural(total, 'task')}: ${reviewStats.keep} kept, ${reviewStats.someday} moved to someday, ${reviewStats.snooze} snoozed, ${reviewStats.dismiss} dismissed, ${reviewStats.done} done.`;
         return;
     }
 
@@ -2359,34 +3051,54 @@ function renderReview() {
     const tags = (t.tags || []).map(tag => `<span class="tag">${esc(tag)}</span>`).join('');
     card.innerHTML = `
         <div class="review-card-id">#${t.id}</div>
-        <div class="review-card-title">${esc(t.title)}</div>
+        <h3 class="review-card-title">${esc(t.title)}</h3>
         ${t.description ? `<div class="review-card-desc">${esc(t.description)}</div>` : ''}
         <div class="review-card-meta">
-            <span class="badge badge-${t.context}">${t.context}</span>
-            <span class="badge badge-${t.priority}">${t.priority}</span>
-            <span class="badge badge-status-${t.status}">${STATUS_LABELS[t.status] || t.status}</span>
+            ${ctxBadge(t.context)}
+            ${prioFlag(t.priority, { showMedium: true })}
+            <span class="status-chip status-${t.status}">${STATUS_LABELS[t.status] || t.status}</span>
             ${projName ? `<span class="card-project">${projName}</span>` : ''}
-            ${t.due_date ? `<span class="due">${t.due_date}</span>` : ''}
+            ${dueHtml(t.due_date)}
             ${tags}
         </div>
         <div class="review-card-stats">
-            Created ${formatAge(t.created_at)} ago
-            ${t.updated_at && t.updated_at !== t.created_at ? `&middot; Updated ${formatAge(t.updated_at)} ago` : ''}
+            Created ${agoPhrase(t.created_at)}
+            ${t.updated_at && t.updated_at !== t.created_at ? `&middot; updated ${agoPhrase(t.updated_at)}` : ''}
         </div>
     `;
 
     document.getElementById('review-progress-text').textContent =
-        `${reviewIndex + 1} of ${reviewQueue.length}  ·  ${reviewStats.keep + reviewStats.someday + reviewStats.snooze + reviewStats.dismiss + reviewStats.done} decided  ·  ${reviewStats.skipped} skipped`;
+        `${reviewIndex + 1} of ${reviewQueue.length} · ${reviewStats.keep + reviewStats.someday + reviewStats.snooze + reviewStats.dismiss + reviewStats.done} decided · ${reviewStats.skipped} skipped`;
+    updateReviewUndoBtn();
     const pct = ((reviewIndex) / reviewQueue.length * 100).toFixed(1);
     document.getElementById('review-progress-fill').style.width = `${pct}%`;
 }
 
-async function reviewDecide(action) {
-    if (reviewIndex >= reviewQueue.length) return;
-    const task = reviewQueue[reviewIndex];
-    const prev = { status: task.status, priority: task.priority, due_date: task.due_date };
-    reviewLastDecision = { taskId: task.id, action, prev };
+let reviewBusy = false;
+function setReviewBusy(b) {
+    reviewBusy = b;
+    document.querySelectorAll('#review-actions button, .review-secondary button').forEach(x => {
+        if (x.id !== 'review-undo-btn') x.disabled = b;
+    });
+    updateReviewUndoBtn();
+}
+function updateReviewUndoBtn() {
+    const u = document.getElementById('review-undo-btn');
+    if (u) u.disabled = reviewBusy || !reviewLastDecision;
+}
 
+async function reviewDecide(action) {
+    if (reviewBusy || reviewIndex >= reviewQueue.length) return;
+    const task = reviewQueue[reviewIndex];
+    if (action === 'edit') { openEditTaskModal(task.id); return; }
+    if (action === 'skip') {
+        reviewStats.skipped++;
+        reviewIndex++;
+        renderReview();
+        return;
+    }
+    const prev = { status: task.status, priority: task.priority, due_date: task.due_date };
+    setReviewBusy(true);
     try {
         if (action === 'keep') {
             if (task.status !== 'todo') {
@@ -2397,11 +3109,11 @@ async function reviewDecide(action) {
         } else if (action === 'someday') {
             await api(`/tasks/${task.id}`, { method: 'PUT', body: JSON.stringify({ priority: 'someday', status: 'backlog' }) });
             reviewStats.someday++;
-            showToast(`#${task.id} → someday`);
+            showToast(`#${task.id} moved to someday`);
         } else if (action === 'snooze') {
             await api(`/tasks/${task.id}/snooze`, { method: 'POST', body: JSON.stringify({ days: 30 }) });
             reviewStats.snooze++;
-            showToast(`#${task.id} snoozed 30d`);
+            showToast(`#${task.id} snoozed 30 days`);
         } else if (action === 'dismiss') {
             await api(`/tasks/${task.id}`, { method: 'PUT', body: JSON.stringify({ status: 'cancelled' }) });
             reviewStats.dismiss++;
@@ -2409,48 +3121,59 @@ async function reviewDecide(action) {
         } else if (action === 'done') {
             const result = await api(`/tasks/${task.id}/done`, { method: 'POST' });
             reviewStats.done++;
-            showToast(result.next_task_id
-                ? `#${task.id} done · next recurrence #${result.next_task_id}`
-                : `#${task.id} done`);
-        } else if (action === 'edit') {
-            openEditTaskModal(task.id);
-            return;
-        } else if (action === 'skip') {
-            reviewStats.skipped++;
-            reviewLastDecision = null;
+            showToast({ message: doneMessage(result, task.id), tone: 'success' });
         }
+        // Recorded only once the decision went through, so Undo never steps back over nothing
+        reviewLastDecision = { taskId: task.id, action, prev };
         reviewIndex++;
         renderReview();
     } catch (err) {
-        showToast('Action failed: ' + err.message);
+        showToast({ message: 'Action failed: ' + err.message, tone: 'error' });
+    } finally {
+        setReviewBusy(false);
     }
 }
 
 async function reviewUndo() {
+    if (reviewBusy) return;
     if (!reviewLastDecision) {
         showToast('Nothing to undo');
         return;
     }
-    const { taskId, prev } = reviewLastDecision;
+    const { taskId, prev, action } = reviewLastDecision;
+    setReviewBusy(true);
     try {
         await api(`/tasks/${taskId}`, { method: 'PUT', body: JSON.stringify({
             status: prev.status,
             priority: prev.priority,
             due_date: prev.due_date,
         })});
-        // Decrement the stat that was just incremented
-        const last = reviewLastDecision.action;
-        if (reviewStats[last] > 0) reviewStats[last]--;
-        reviewIndex--;
+        if (reviewStats[action] > 0) reviewStats[action]--;
+        reviewIndex = Math.max(0, reviewIndex - 1);
         reviewLastDecision = null;
         showToast('Undone');
-        // Refresh task in queue
         const fresh = await api(`/tasks/${taskId}`);
         reviewQueue[reviewIndex] = fresh;
         renderReview();
     } catch (err) {
-        showToast('Undo failed: ' + err.message);
+        showToast({ message: 'Undo failed: ' + err.message, tone: 'error' });
+    } finally {
+        setReviewBusy(false);
     }
+}
+
+// After an edit, refresh the item on screen instead of restarting the queue
+async function refreshReviewItem(id) {
+    const cur = reviewQueue[reviewIndex];
+    const targetId = id || (cur && cur.id);
+    if (targetId) {
+        try {
+            const fresh = await api(`/tasks/${targetId}`);
+            const i = reviewQueue.findIndex(x => x.id === targetId);
+            if (i >= 0) reviewQueue[i] = fresh;
+        } catch (e) { /* keep what we have */ }
+    }
+    renderReview();
 }
 
 // --- Saved Views ---
@@ -2477,23 +3200,26 @@ function saveCurrentView() {
     }
     persistSavedViews(views);
     renderSavedViews();
-    showToast(`Saved view: ${name}`);
+    showToast({ message: `Saved view: ${name}`, tone: 'success' });
 }
 
 function renderSavedViews() {
-    const container = document.getElementById('saved-views-list');
-    if (!container) return;
     const views = loadSavedViews();
-    if (!views.length) {
-        container.innerHTML = '<div class="saved-views-empty">Filter tasks then click + to save</div>';
-        return;
-    }
-    container.innerHTML = views.map(v => `
-        <div class="saved-view" onclick="window.location.hash = '${v.hash.replace(/^#/, '')}'">
-            <span class="saved-view-name">${esc(v.name)}</span>
-            <button class="saved-view-delete" onclick="deleteSavedView('${esc(v.name).replace(/'/g, '&#39;')}'); event.stopPropagation();" title="Delete">&times;</button>
-        </div>
-    `).join('');
+    const html = views.length
+        ? views.map((v, i) => `
+            <div class="saved-view">
+                <button type="button" class="saved-view-name" onclick="openSavedView(${i})">${esc(v.name)}</button>
+                <button type="button" class="saved-view-delete" onclick="deleteSavedView(loadSavedViews()[${i}].name)" aria-label="Delete saved view ${esc(v.name)}"><svg class="ico" aria-hidden="true"><use href="#i-x"/></svg></button>
+            </div>`).join('')
+        : '<div class="saved-views-empty">Filter tasks, then use + to save the view.</div>';
+    document.querySelectorAll('.saved-views-list').forEach(c => { c.innerHTML = html; });
+}
+
+function openSavedView(i) {
+    const v = loadSavedViews()[i];
+    if (!v) return;
+    closeMoreSheet();
+    window.location.hash = v.hash.replace(/^#/, '');
 }
 
 function deleteSavedView(name) {
@@ -2504,26 +3230,30 @@ function deleteSavedView(name) {
 
 // --- Shortcuts Help ---
 function showShortcutsHelp() {
-    document.getElementById('shortcuts-modal').classList.add('active');
+    openDialog('shortcuts-modal');
 }
 
 function closeShortcutsHelp() {
-    document.getElementById('shortcuts-modal').classList.remove('active');
+    closeDialog('shortcuts-modal');
 }
 
 // --- Keyboard Shortcuts ---
 function bindKeyboardShortcuts() {
     document.addEventListener('keydown', e => {
-        // Don't trigger when typing in inputs
-        const inField = e.target.matches('input, textarea, select');
-        const modalOpen = document.querySelector('.modal-overlay.active');
+        // Don't trigger when typing in inputs (or composing an accented character)
+        const inField = e.target.matches('input, textarea, select, [contenteditable], [contenteditable] *') || e.isComposing;
+        const modalOpen = activeModal();
 
-        // Esc closes whatever is open
+        // Esc closes whatever is open, then leaves Review (as its help line says)
         if (e.key === 'Escape') {
+            if (closeCardMenu()) { e.preventDefault(); return; }
             if (modalOpen) {
                 if (modalOpen.id === 'task-modal') closeModal();
                 else if (modalOpen.id === 'project-modal') closeProjectModal();
                 else if (modalOpen.id === 'shortcuts-modal') closeShortcutsHelp();
+                e.preventDefault();
+            } else if (currentView === 'review' && !inField) {
+                navigateTo(previousView && previousView !== 'review' ? previousView : 'stats', loadPersistedFilters(previousView || 'stats'));
                 e.preventDefault();
             }
             return;
@@ -2543,10 +3273,18 @@ function bindKeyboardShortcuts() {
             }
         }
 
+        // Cmd/Ctrl+Z = global undo. Handled before the single-letter keys so that
+        // Cmd+Z, Cmd+S or Cmd+D can never fire a Review decision.
+        if ((e.metaKey || e.ctrlKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+            if (!inField && undoQueue.length > 0) { performUndo(); e.preventDefault(); }
+            return;
+        }
         if (inField || modalOpen) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;   // leave browser and OS shortcuts alone
 
-        // Review mode shortcuts
+        // Review mode shortcuts (a held key does not repeat a decision)
         if (currentView === 'review') {
+            if (e.repeat) return;
             if (['k', 'K'].includes(e.key)) { reviewDecide('keep'); e.preventDefault(); return; }
             if (['s', 'S'].includes(e.key)) { reviewDecide('someday'); e.preventDefault(); return; }
             if (['z', 'Z'].includes(e.key)) { reviewDecide('snooze'); e.preventDefault(); return; }
@@ -2557,12 +3295,12 @@ function bindKeyboardShortcuts() {
             if (['u', 'U'].includes(e.key)) { reviewUndo(); e.preventDefault(); return; }
         }
 
-        // Global
+        // Global: "/" focuses the visible search, switching to List when the view has none
         if (e.key === '/') {
-            const search = currentView === 'list'
-                ? document.getElementById('list-search')
-                : document.getElementById('filter-search');
-            if (search) { search.focus(); e.preventDefault(); }
+            e.preventDefault();
+            if (currentView === 'board') { document.getElementById('filter-search').focus(); return; }
+            if (currentView !== 'list') navigateTo('list', loadPersistedFilters('list'));
+            setTimeout(() => document.getElementById('list-search').focus(), 0);
             return;
         }
         if (e.key === '?') { showShortcutsHelp(); e.preventDefault(); return; }
@@ -2576,43 +3314,73 @@ function bindKeyboardShortcuts() {
             e.preventDefault();
             return;
         }
-
-        // Cmd/Ctrl+Z = global undo
-        if ((e.metaKey || e.ctrlKey) && e.key === 'z' && !e.shiftKey) {
-            if (undoQueue.length > 0) { performUndo(); e.preventDefault(); }
-        }
     });
 }
 
 // --- Toast & Undo ---
 let toastTimer;
+let toastHovered = false;
 const undoQueue = [];
 
-function showToast(msg, undoAction = null, undoLabel = 'Undo') {
+// showToast('text') | showToast('text', fn, 'Label') | showToast({ message, tone, action: { label, fn }, persist })
+// Older callers passed a tone ('success', 'warning') as the second argument: that is
+// read as a tone now, so it can never put a stray Undo button on screen.
+function showToast(msg, actionFn = null, actionLabel = 'Undo') {
+    const o = (msg && typeof msg === 'object') ? { ...msg } : { message: String(msg) };
+    if (typeof actionFn === 'function') o.action = { label: actionLabel, fn: actionFn };
+    else if (typeof actionFn === 'string') o.tone = actionFn;
     const el = document.getElementById('toast');
     const msgEl = document.getElementById('toast-msg');
-    const undoEl = document.getElementById('toast-undo');
+    const actEl = document.getElementById('toast-action');
+    const closeEl = document.getElementById('toast-close');
     if (!el || !msgEl) return;
-
-    msgEl.textContent = msg;
-    if (undoAction && undoEl) {
-        undoEl.style.display = '';
-        undoEl.textContent = undoLabel;
-    } else if (undoEl) {
-        undoEl.style.display = 'none';
+    const tone = o.tone || 'info';
+    const persist = !!o.persist || tone === 'error';
+    el.className = `toast visible tone-${tone}`;
+    el.setAttribute('role', tone === 'error' ? 'alert' : 'status');
+    msgEl.textContent = o.message || '';
+    if (o.action && actEl) {
+        actEl.textContent = o.action.label;
+        actEl.hidden = false;
+        actEl.onclick = async () => {
+            hideToast();
+            try { await o.action.fn(); }
+            catch (e) { showToast({ message: 'That did not work: ' + e.message, tone: 'error' }); }
+        };
+    } else if (actEl) {
+        actEl.hidden = true;
+        actEl.onclick = null;
     }
-
-    el.classList.add('visible');
+    if (closeEl) closeEl.hidden = !persist;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => el.classList.remove('visible'), 8000);
+    if (!persist) scheduleToastHide(o.action ? 9000 : 5000);
+}
+function scheduleToastHide(ms) {
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { if (toastHovered) scheduleToastHide(1500); else hideToast(); }, ms);
+}
+function hideToast() {
+    const el = document.getElementById('toast');
+    if (el) el.classList.remove('visible');
 }
 
-function pushUndo(label, action) {
-    undoQueue.push({ label, action, ts: Date.now() });
+// label: what to say once undone. opts.message: what to say now. opts.actionLabel: button text.
+function pushUndo(label, action, opts = {}) {
+    const item = { label, action, ts: Date.now() };
+    undoQueue.push(item);
     if (undoQueue.length > 10) undoQueue.shift();
-    showToast(label, true);
+    showToast({
+        message: opts.message || label,
+        tone: opts.tone,
+        action: { label: opts.actionLabel || 'Undo', fn: () => runUndoItem(item) },
+    });
 }
-
+async function runUndoItem(item) {
+    const i = undoQueue.indexOf(item);
+    if (i >= 0) undoQueue.splice(i, 1);
+    await item.action();
+    showToast(item.label);
+}
 async function performUndo() {
     if (!undoQueue.length) {
         showToast('Nothing to undo');
@@ -2621,10 +3389,51 @@ async function performUndo() {
     const item = undoQueue.pop();
     try {
         await item.action();
-        showToast('Undone: ' + item.label);
+        showToast(item.label);
     } catch (err) {
-        showToast('Undo failed: ' + err.message);
+        showToast({ message: 'Undo failed: ' + err.message, tone: 'error' });
     }
+}
+
+// --- Sync status panel (data comes from offline-store.js through window.ttSync) ---
+function closeSyncPanel() {
+    const panel = document.getElementById('sync-panel');
+    if (!panel || panel.hidden) return;
+    panel.hidden = true;
+    document.getElementById('sync-status').setAttribute('aria-expanded', 'false');
+}
+async function toggleSyncPanel(e) {
+    if (e) e.stopPropagation();
+    const panel = document.getElementById('sync-panel');
+    if (!panel.hidden) { closeSyncPanel(); return; }
+    const anchor = (e && e.currentTarget) || document.getElementById('sync-status');
+    await renderSyncPanel();
+    panel.hidden = false;
+    const r = anchor.getBoundingClientRect();
+    const w = panel.offsetWidth;
+    panel.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - w - 8))}px`;
+    panel.style.top = `${r.bottom + 6}px`;
+    document.getElementById('sync-status').setAttribute('aria-expanded', 'true');
+    const first = panel.querySelector('button');
+    if (first) first.focus();
+}
+async function renderSyncPanel() {
+    const panel = document.getElementById('sync-panel');
+    const st = window.ttSync ? await window.ttSync.state() : null;
+    if (!st) { panel.innerHTML = '<p>Offline support is not loaded.</p>'; return; }
+    const when = st.lastSync ? new Date(st.lastSync) : null;
+    const whenTxt = when ? `${dayLabel(localYmd(when))}, ${when.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'not yet';
+    const item = m => `<li><span class="sync-method">${esc(m.method)}</span> ${esc(m.summary)}${m.reason ? ` <span class="muted">(${esc(m.reason)})</span>` : ''}</li>`;
+    panel.innerHTML = `
+        <h4>${esc(st.label)}</h4>
+        <p class="muted small">${st.online ? 'Online' : 'Offline'} · last full sync ${whenTxt}${st.lastError ? ` · last problem: ${esc(st.lastError)}` : ''}</p>
+        ${st.pending.length ? `<p class="sync-sub">Waiting to sync (${st.pending.length})</p><ul class="sync-list">${st.pending.slice(0, 8).map(item).join('')}</ul>` : ''}
+        ${st.rejected.length ? `<p class="sync-sub">Refused by the server (${st.rejected.length})</p><ul class="sync-list">${st.rejected.slice(0, 8).map(item).join('')}</ul>` : ''}
+        <div class="sync-actions">
+            <button type="button" class="btn btn-sm" onclick="closeSyncPanel(); manualSync()" ${st.online ? '' : 'disabled'}>Sync now</button>
+            ${st.rejected.length ? '<button type="button" class="btn btn-sm btn-outline" onclick="window.ttSync.clearRejected().then(renderSyncPanel)">Clear refused</button>' : ''}
+            <button type="button" class="btn-text" onclick="closeSyncPanel()">Close</button>
+        </div>`;
 }
 
 // --- Util ---

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'tasktracker-shell-v7';
+const CACHE_NAME = 'tasktracker-shell-v8';
 const SHELL_ASSETS = [
     '/',
     '/static/app.js',
@@ -46,7 +46,7 @@ self.addEventListener('fetch', event => {
                 caches.open(CACHE_NAME).then(cache => cache.put(event.request, clone));
             }
             return response;
-        }).catch(() => caches.match(event.request))
+        }).catch(() => caches.match(event.request, { ignoreSearch: true }))   // index.html asks for app.js?v=N
     );
 });
 

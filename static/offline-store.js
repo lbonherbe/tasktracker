@@ -7,6 +7,22 @@
     const DB_VERSION = 1;
     let db = null;
     let syncInProgress = false;
+    let lastError = null;          // what went wrong on the last sync attempt, if anything
+
+    // Local calendar dates (toISOString is UTC: a day behind just after midnight east of Greenwich)
+    function ymd(d) {
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+    function ymdOffset(days) { const d = new Date(); d.setDate(d.getDate() + days); return ymd(d); }
+
+    function offlineError(msg) {
+        const e = new Error(msg);
+        e.offline = true;
+        return e;
+    }
+    function announceCache(fromCache) {
+        window.dispatchEvent(new CustomEvent('tt-cache', { detail: { fromCache } }));
+    }
 
     // ---- IndexedDB Setup ----
 
@@ -148,23 +164,33 @@
 
         if (entity === 'tasks' && !id) {
             let tasks = await idbGetAll('tasks');
-            // Apply filters
+            const today = ymd(new Date());
+            // The same filters the server applies (routers/tasks.py list_tasks)
             if (params.context) tasks = tasks.filter(t => t.context === params.context);
             if (params.status) tasks = tasks.filter(t => t.status === params.status);
+            if (params.priority) tasks = tasks.filter(t => t.priority === params.priority);
             if (params.project_id) tasks = tasks.filter(t => String(t.project_id) === params.project_id);
+            if (params.assigned_to) tasks = tasks.filter(t => t.assigned_to === params.assigned_to);
+            if (params.tag) tasks = tasks.filter(t => (t.tags || []).includes(params.tag));
+            if (params.active_only === 'true') tasks = tasks.filter(t => t.status !== 'done' && t.status !== 'cancelled');
+            if (params.overdue === 'true') tasks = tasks.filter(t => t.due_date && t.due_date < today && t.status !== 'done' && t.status !== 'cancelled');
+            if (params.due_before) tasks = tasks.filter(t => t.due_date && t.due_date <= params.due_before);
+            if (params.due_after) tasks = tasks.filter(t => t.due_date && t.due_date >= params.due_after);
+            if (params.completed_after) tasks = tasks.filter(t => t.status === 'done' && t.completed_at && t.completed_at >= params.completed_after);
             if (params.search) {
-                const q = params.search.toLowerCase();
-                tasks = tasks.filter(t => (t.title || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
+                const s = params.search.trim();
+                if (/^#\d+$/.test(s)) tasks = tasks.filter(t => t.id === parseInt(s.slice(1), 10));
+                else {
+                    const q = s.toLowerCase();
+                    tasks = tasks.filter(t => (/^\d+$/.test(s) && t.id === parseInt(s, 10)) ||
+                        (t.title || '').toLowerCase().includes(q) || (t.description || '').toLowerCase().includes(q));
+                }
             }
-            if (params.overdue === 'true') {
-                const today = new Date().toISOString().split('T')[0];
-                tasks = tasks.filter(t => t.due_date && t.due_date < today && t.status !== 'done' && t.status !== 'cancelled');
-            }
-            // Exclude cancelled by default (matching server behavior)
-            if (!params.status) {
-                tasks = tasks.filter(t => t.status !== 'cancelled');
-            }
-            const limit = parseInt(params.limit) || 200;
+            const SO = { in_progress: 0, todo: 1, blocked: 2, backlog: 3, done: 4, cancelled: 5 };
+            const PO = { critical: 0, high: 1, medium: 2, low: 3, someday: 4 };
+            tasks.sort((a, b) => (SO[a.status] ?? 6) - (SO[b.status] ?? 6) || (PO[a.priority] ?? 5) - (PO[b.priority] ?? 5) ||
+                (a.due_date || '9999').localeCompare(b.due_date || '9999') || (b.created_at || '').localeCompare(a.created_at || ''));
+            const limit = parseInt(params.limit) || 100;
             return tasks.slice(0, limit);
         }
 
@@ -195,26 +221,26 @@
             return notes;
         }
 
+        if (path.startsWith('/stats/velocity')) {
+            return computeOfflineVelocity();
+        }
+
         if (entity === 'stats') {
             return computeOfflineStats();
         }
 
-        if (entity === 'stats' && action === 'velocity') {
-            return computeOfflineVelocity();
-        }
-
         if (entity === 'inbox') {
-            return []; // Inbox requires server
+            throw offlineError('Inbox unavailable offline');   // an empty list would look like "all reviewed"
         }
 
-        throw new Error('Offline: cannot serve this request');
+        throw offlineError('Offline: this needs a connection');
     }
 
     async function computeOfflineStats() {
         const tasks = await idbGetAll('tasks');
-        const today = new Date().toISOString().split('T')[0];
-        const weekAgo = new Date(Date.now() - 7 * 86400000).toISOString().split('T')[0];
-        const weekEnd = new Date(Date.now() + 7 * 86400000).toISOString().split('T')[0];
+        const today = ymd(new Date());
+        const weekAgo = ymdOffset(-7);
+        const weekEnd = ymdOffset(7);
 
         const active = tasks.filter(t => t.status !== 'cancelled');
         const byStatus = {}, byContext = {}, byPriority = {};
@@ -245,7 +271,7 @@
 
     async function computeOfflineVelocity() {
         const tasks = await idbGetAll('tasks');
-        const start = new Date(Date.now() - 90 * 86400000).toISOString().split('T')[0];
+        const start = ymdOffset(-90);
         const completed = {}, created = {};
 
         tasks.forEach(t => {
@@ -334,9 +360,9 @@
         } else if (entity === 'tasks' && method === 'POST' && id && action === 'snooze') {
             const existing = await idbGet('tasks', id);
             if (existing && body) {
-                const d = new Date();
+                const d = existing.due_date ? new Date(existing.due_date + 'T00:00:00') : new Date();
                 d.setDate(d.getDate() + (body.days || 1));
-                existing.due_date = d.toISOString().split('T')[0];
+                existing.due_date = ymd(d);
                 existing.updated_at = now;
                 await idbPut('tasks', existing);
                 result = existing;
@@ -393,8 +419,25 @@
         return h;
     }
 
+    function summarize(m) {
+        let body = null;
+        try { body = m.body ? JSON.parse(m.body) : null; } catch (e) { body = null; }
+        const what = body && body.title ? `"${body.title}"` : body && body.status ? `status ${body.status}` : body && body.content ? 'a note' : '';
+        return `${m.path.split('?')[0]}${what ? ' ' + what : ''}`;
+    }
+    async function getMeta(key, fallback) {
+        try { const r = await idbGet('syncMeta', key); return r ? r.value : fallback; } catch (e) { return fallback; }
+    }
+    async function setMeta(key, value) { await idbPut('syncMeta', { key, value }); }
+    async function addRejected(m, status) {
+        const list = await getMeta('rejected', []);
+        list.unshift({ method: m.method, summary: summarize(m), reason: status === 404 ? 'it no longer exists' : 'conflict', time: Date.now() });
+        await setMeta('rejected', list.slice(0, 20));
+    }
+
     async function syncPendingMutations() {
-        if (syncInProgress || !navigator.onLine) return;
+        const report = { sent: 0, rejected: 0, failed: false };
+        if (syncInProgress || !navigator.onLine) return report;
         syncInProgress = true;
         updateSyncUI();
 
@@ -446,16 +489,23 @@
                             await idbPut(store, serverResult);
                         }
                         await idbDelete('mutationQueue', mutation.queueId);
+                        report.sent++;
                     } else if (resp.status === 404 || resp.status === 409) {
-                        // Entity gone or conflict — server wins, discard mutation
+                        // Entity gone or conflict: the server wins, but the refusal is kept and shown
+                        await addRejected(mutation, resp.status);
                         await idbDelete('mutationQueue', mutation.queueId);
+                        report.rejected++;
                     } else {
-                        // Server error — stop syncing, retry later
+                        // Server error: stop syncing, retry later
+                        lastError = `server answered ${resp.status}`;
+                        report.failed = true;
                         break;
                     }
                 } catch (err) {
-                    // Network error — stop syncing
+                    // Network error: stop syncing
                     console.warn('Sync failed, will retry:', err);
+                    lastError = 'no connection to the server';
+                    report.failed = true;
                     break;
                 }
             }
@@ -463,22 +513,27 @@
             // Full pull after mutations are synced
             const remaining = (await idbGetAll('mutationQueue')).filter(m => m.status === 'pending');
             if (remaining.length === 0) {
-                await fullPull();
+                const ok = await fullPull();
+                if (!ok) report.failed = true;
             }
         } catch (err) {
             console.error('Sync error:', err);
+            lastError = err.message;
+            report.failed = true;
         } finally {
             syncInProgress = false;
             updateSyncUI();
         }
+        return report;
     }
 
     async function fullPull() {
         try {
-            const [tasks, projects] = await Promise.all([
-                fetch('/api/tasks?limit=2000', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
-                fetch('/api/projects', { headers: authHeaders() }).then(r => r.ok ? r.json() : []),
-            ]);
+            const get = url => fetch(url, { headers: authHeaders() }).then(r => {
+                if (!r.ok) throw new Error(`server answered ${r.status}`);
+                return r.json();
+            });
+            const [tasks, projects] = await Promise.all([get('/api/tasks?limit=10000'), get('/api/projects')]);
             if (tasks.length) {
                 await idbClear('tasks');
                 await cacheTaskList(tasks);
@@ -487,52 +542,57 @@
                 await idbClear('projects');
                 await cacheProjectList(projects);
             }
-            await idbPut('syncMeta', { key: 'lastSync', timestamp: Date.now() });
+            await setMeta('lastSync', Date.now());
+            lastError = null;
+            return true;
         } catch (err) {
             console.warn('Full pull failed:', err);
+            lastError = err.message;
+            return false;
         }
     }
 
     // ---- Sync UI ----
 
-    function updateSyncUI() {
-        const icon = document.getElementById('sync-icon');
-        const label = document.getElementById('sync-label');
-        const container = document.getElementById('sync-status');
-        if (!icon || !label || !container) return;
-
-        if (syncInProgress) {
-            container.className = 'sync-status syncing';
-            icon.innerHTML = '&#8635;';
-            label.textContent = 'Syncing...';
-            return;
-        }
-
-        if (!navigator.onLine) {
-            container.className = 'sync-status offline';
-            icon.innerHTML = '&#9679;';
-            label.textContent = 'Offline';
-            // Show pending count
-            idbGetAll('mutationQueue').then(q => {
-                const pending = q.filter(m => m.status === 'pending').length;
-                if (pending > 0) label.textContent = `Offline (${pending} pending)`;
-            });
-            return;
-        }
-
-        idbGetAll('mutationQueue').then(q => {
-            const pending = q.filter(m => m.status === 'pending').length;
-            if (pending > 0) {
-                container.className = 'sync-status pending';
-                icon.innerHTML = '&#9679;';
-                label.textContent = `${pending} pending`;
-            } else {
-                container.className = 'sync-status synced';
-                icon.innerHTML = '&#9679;';
-                label.textContent = 'Synced';
-            }
-        });
+    async function computeSyncState() {
+        const queue = db ? await idbGetAll('mutationQueue') : [];
+        const pending = queue.filter(m => m.status === 'pending').map(m => ({ method: m.method, summary: summarize(m) }));
+        const rejected = db ? await getMeta('rejected', []) : [];
+        const lastSync = db ? await getMeta('lastSync', null) : null;
+        const online = navigator.onLine;
+        let cls, label;
+        if (syncInProgress) { cls = 'syncing'; label = 'Syncing…'; }
+        else if (!online) { cls = 'offline'; label = pending.length ? `Offline · ${pending.length} saved on this device` : 'Offline'; }
+        else if (rejected.length || lastError) { cls = 'attention'; label = 'Sync needs attention'; }
+        else if (pending.length) { cls = 'pending'; label = `${pending.length} waiting to sync`; }
+        else if (lastSync) {
+            const t = new Date(lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            cls = 'synced'; label = `Synced at ${t}`;
+        } else { cls = 'pending'; label = 'Checking connection'; }
+        return { cls, label, online, pending, rejected, lastSync, lastError, syncing: syncInProgress };
     }
+
+    function updateSyncUI() {
+        computeSyncState().then(st => {
+            const side = document.getElementById('sync-status');
+            if (side) {
+                side.className = `sync-status ${st.cls}`;
+                const l = document.getElementById('sync-label');
+                if (l) l.textContent = st.label;
+            }
+            const mob = document.getElementById('mobile-sync');
+            if (mob) {
+                mob.className = `mobile-sync ${st.cls}`;
+                const l = mob.querySelector('.mobile-sync-label');
+                if (l) l.textContent = st.label;
+            }
+        }).catch(() => {});
+    }
+
+    window.ttSync = {
+        state: computeSyncState,
+        clearRejected: async () => { await setMeta('rejected', []); lastError = null; updateSyncUI(); },
+    };
 
     // ---- API Interception ----
 
@@ -550,14 +610,18 @@
                     const result = await _networkApi(path, opts);
                     // Cache successful GETs
                     try { await cacheGetResult(path, result); } catch (e) { /* ignore cache errors */ }
+                    announceCache(false);
                     return result;
                 } catch (err) {
-                    // Network failed — fall through to offline
+                    // A real answer from the server (404, 422...) is not an outage
+                    if (!err.network) throw err;
                     console.warn('Network GET failed, using offline cache:', err.message);
                 }
             }
             // Offline fallback
-            return handleOfflineGet(path);
+            const cached = await handleOfflineGet(path);
+            announceCache(true);
+            return cached;
         } else {
             // Mutations: try network, fall back to queue
             if (navigator.onLine) {
@@ -567,11 +631,9 @@
                     try { await cacheGetResult(path, result); } catch (e) {}
                     return result;
                 } catch (err) {
-                    if (err.message && !err.message.includes('Failed to fetch')) {
-                        // Server returned an error (validation, etc.) — don't queue
-                        throw err;
-                    }
-                    // Network error — queue offline
+                    // api() marks a failed connection with err.network (Chrome says "Failed to
+                    // fetch", Safari "Load failed"); a server answer such as 422 is not queued.
+                    if (!err.network) throw err;
                     console.warn('Network mutation failed, queueing offline:', err.message);
                 }
             }
@@ -621,12 +683,19 @@
 
     window.manualSync = async function () {
         if (!navigator.onLine) {
-            if (typeof showToast === 'function') showToast('No network — sync will happen when you reconnect', 'warning');
+            showToast({ message: 'No connection. Changes stay on this device and sync when you reconnect.', tone: 'warning' });
             return;
         }
-        await syncPendingMutations();
+        const r = await syncPendingMutations();
         if (typeof reloadCurrentView === 'function') reloadCurrentView();
-        if (typeof showToast === 'function') showToast('Synced!', 'success');
+        if (r.failed) {
+            showToast({ message: `Sync did not finish (${lastError || 'unknown error'}). It retries on its own.`, tone: 'error' });
+        } else if (r.rejected) {
+            showToast({ message: `${r.rejected} change${r.rejected === 1 ? ' was' : 's were'} refused by the server`, tone: 'warning',
+                action: { label: 'Details', fn: () => toggleSyncPanel() } });
+        } else {
+            showToast({ message: r.sent ? `Synced ${r.sent} change${r.sent === 1 ? '' : 's'}` : 'Everything is in sync', tone: 'success' });
+        }
     };
 
     // ---- Init ----
@@ -638,6 +707,7 @@
         if (navigator.onLine) {
             fullPull().then(updateSyncUI);
         }
+        setInterval(updateSyncUI, 60000);   // keeps "Synced at" honest
     }
 
     init().catch(err => console.error('Offline store init failed:', err));

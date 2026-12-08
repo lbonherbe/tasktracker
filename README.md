@@ -12,7 +12,9 @@ Send a message to your Telegram bot in any language and a local LLM turns it int
 - **Natural language questions** via Telegram: "what's overdue?", "qu'est-ce que j'ai demain ?"
 - **Local LLM parsing** with any OpenAI-compatible API (llama-server, Ollama, vLLM)
 - **Kanban board** with drag and drop, plus list, calendar, projects and dashboard views
-- **Installable web app (PWA) that works offline**: changes made without a connection are queued and synced when you are back online
+- **Made for phones too**: the board shows one column at a time with a switcher (swipe between them), the list turns into compact rows, dialogs open as bottom sheets
+- **Installable web app (PWA) that works offline**: changes made without a connection are queued and synced when you are back online; the sync status says what is waiting, when it last synced, and lists any change the server refused
+- **Keyboard first**: arrow keys move between cards, Enter opens, `x` completes, `n` creates, `/` searches, Cmd+Z undoes; every control has a visible focus ring
 - **Backlog review mode**: walk through stale tasks one by one with single-key decisions (keep, someday, snooze, done, dismiss)
 - **Subtasks and dependencies**: a task can block another; finishing the blocker moves the blocked task back to To Do. A parent tagged `auto-close` closes itself when its last subtask is done
 - **Recurring tasks** with intervals (every 2 weeks, every 6 months), cloned with the next due date when completed
@@ -136,6 +138,8 @@ Or just **send any message**: the LLM decides whether it is a new task, a note o
 ### Web app
 
 Views: Dashboard, Board, List, Calendar, Projects, Backlog Review, Inbox, Telegram feed and Export. Press `?` for the keyboard shortcuts.
+
+Complete a task with the round check on its card or row; the toast offers Reopen. The `⋯` menu on a card moves it to another column (no dragging needed), snoozes it or cancels it. Due dates read as "Tomorrow", "Fri" or "2 days late" within a week, and as "Dec 18" further out. Active filters show as removable chips above the list, and search operators that are not understood are reported instead of silently ignored.
 
 Quick add understands `Buy milk @perso !high tomorrow #shopping +garden` (context, priority, date, tag, project). The search box understands `#123`, `is:overdue`, `priority:high`, `tag:meeting` and `project:garden`.
 
