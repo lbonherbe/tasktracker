@@ -8,7 +8,8 @@ from fastapi.staticfiles import StaticFiles
 
 from config import WEB_HOST, WEB_PORT
 from database import init_db
-from routers import tasks, projects, inbox, notes, export, stats, telegram_log
+from routers import tasks, projects, inbox, notes, export, stats, telegram_log, activity
+from services.auth import AuthMiddleware
 from services.telegram_bot import create_bot_app
 from services.backup import backup_db
 
@@ -16,6 +17,8 @@ logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s [%(name)s] %(levelname)s: %(message)s",
 )
+# httpx logs every request URL at INFO, and Telegram Bot API URLs carry the bot token
+logging.getLogger("httpx").setLevel(logging.WARNING)
 logger = logging.getLogger(__name__)
 
 bot_app = None
@@ -68,7 +71,10 @@ async def lifespan(app: FastAPI):
         await bot_app.shutdown()
 
 
-app = FastAPI(title="TaskTracker", version="1.0.0", lifespan=lifespan)
+app = FastAPI(title="TaskTracker", version="2.0.0", lifespan=lifespan)
+
+# Auth guard for all /api* paths. Off by default; see docs/REMOTE-ACCESS.md.
+app.add_middleware(AuthMiddleware)
 
 # Register API routers
 app.include_router(tasks.router)
@@ -78,11 +84,24 @@ app.include_router(notes.router)
 app.include_router(export.router)
 app.include_router(stats.router)
 app.include_router(telegram_log.router)
+app.include_router(activity.router)
 
 # Serve web dashboard
 @app.get("/")
 async def root():
     return FileResponse("static/index.html")
+
+@app.get("/service-worker.js")
+async def service_worker():
+    return FileResponse(
+        "static/service-worker.js",
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/"},
+    )
+
+@app.get("/manifest.json")
+async def manifest():
+    return FileResponse("static/manifest.json", media_type="application/manifest+json")
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 

@@ -34,6 +34,7 @@ class Priority(str, Enum):
 class ProjectStatus(str, Enum):
     active = "active"
     on_hold = "on_hold"
+    sustainment = "sustainment"
     completed = "completed"
     archived = "archived"
 
@@ -103,6 +104,7 @@ class TaskCreate(BaseModel):
     assigned_to: Optional[str] = None
     tags: list[str] = Field(default_factory=list)
     recurrence: Optional[Recurrence] = None
+    recurrence_interval: Optional[int] = Field(default=None, ge=1, le=365)
 
 
 class TaskUpdate(BaseModel):
@@ -117,6 +119,7 @@ class TaskUpdate(BaseModel):
     assigned_to: Optional[str] = None
     tags: Optional[list[str]] = None
     recurrence: Optional[Recurrence] = None
+    recurrence_interval: Optional[int] = Field(default=None, ge=1, le=365)
 
 
 class TaskResponse(BaseModel):
@@ -133,6 +136,7 @@ class TaskResponse(BaseModel):
     assigned_to: Optional[str]
     tags: list[str]
     recurrence: Optional[Recurrence] = None
+    recurrence_interval: Optional[int] = None
     created_at: datetime
     updated_at: datetime
     completed_at: Optional[datetime]
@@ -184,6 +188,45 @@ class InboxEdit(BaseModel):
     tags: list[str] = Field(default_factory=list)
 
 
+# --- Activity ---
+
+
+class ActivityResponse(BaseModel):
+    id: int
+    task_id: Optional[int]
+    task_title: Optional[str] = None
+    actor: str
+    action: str
+    field: Optional[str] = None
+    old_value: Optional[str] = None
+    new_value: Optional[str] = None
+    created_at: datetime
+
+
+# --- Task links / dependencies ---
+
+
+class LinkType(str, Enum):
+    blocks = "blocks"
+    related = "related"
+    duplicate = "duplicate"
+
+
+class TaskLinkCreate(BaseModel):
+    to_task_id: int
+    link_type: LinkType = LinkType.blocks
+
+
+class TaskLinkResponse(BaseModel):
+    id: int
+    link_type: str
+    direction: str  # 'outgoing' = this task -> other; 'incoming' = other -> this task
+    other_task_id: int
+    other_title: Optional[str] = None
+    other_status: Optional[str] = None
+    created_at: datetime
+
+
 # --- Stats ---
 
 
@@ -201,6 +244,31 @@ class StatsResponse(BaseModel):
 # --- LLM ---
 
 
+class DueFilter(str, Enum):
+    today = "today"
+    tomorrow = "tomorrow"
+    this_week = "this_week"
+    overdue = "overdue"
+    specific_date = "specific_date"
+
+
+class StatusFilter(str, Enum):
+    open = "open"  # backlog/todo/in_progress/blocked
+    done = "done"
+    all = "all"
+
+
+class TaskQuery(BaseModel):
+    context: Optional[Context] = None
+    due: Optional[DueFilter] = None
+    due_date: Optional[date] = None  # only when due="specific_date"
+    status: StatusFilter = StatusFilter.open
+    priority: Optional[Priority] = None
+    project: Optional[str] = None
+    search: Optional[str] = None
+    limit: int = Field(default=10, ge=1, le=50)
+
+
 class LLMParseResult(BaseModel):
     intent: str  # new_task, update_task, query, note
     title: Optional[str] = None
@@ -212,4 +280,6 @@ class LLMParseResult(BaseModel):
     project_name: Optional[str] = None
     assigned_to: Optional[str] = None
     recurrence: Optional[Recurrence] = None
+    recurrence_interval: Optional[int] = Field(default=None, ge=1, le=365)
     confidence: float = 0.0
+    query: Optional[TaskQuery] = None  # populated when intent="query"

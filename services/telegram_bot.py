@@ -12,8 +12,20 @@ from telegram.constants import ParseMode
 from config import TELEGRAM_BOT_TOKEN, TELEGRAM_ALLOWED_USERS
 from database import get_db
 from services.llm import parse_message
+from services.queries import execute_query, format_query_results
 
 logger = logging.getLogger(__name__)
+
+_RECURRENCE_UNIT_PLURAL = {"daily": "days", "weekly": "weeks", "monthly": "months", "yearly": "years"}
+
+
+def _format_recurrence(recurrence: str | None, interval: int | None) -> str:
+    if not recurrence:
+        return ""
+    if not interval or interval <= 1:
+        return recurrence
+    return f"every {interval} {_RECURRENCE_UNIT_PLURAL.get(recurrence, recurrence)}"
+
 
 # --- Helpers ---
 
@@ -222,14 +234,16 @@ async def cmd_done(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if task["recurrence"]:
             from routers.tasks import _next_due_date
             current_due = date.fromisoformat(task["due_date"]) if task["due_date"] else None
-            next_due = _next_due_date(current_due, task["recurrence"])
+            keys = task.keys()
+            interval = task["recurrence_interval"] if "recurrence_interval" in keys else None
+            next_due = _next_due_date(current_due, task["recurrence"], interval)
             cursor = await db.execute(
                 """INSERT INTO tasks (title, description, context, status, priority,
-                   project_id, parent_task_id, due_date, assigned_to, recurrence)
-                   VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?)""",
+                   project_id, parent_task_id, due_date, assigned_to, recurrence, recurrence_interval)
+                   VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)""",
                 (task["title"], task["description"], task["context"],
                  task["priority"], task["project_id"], task["parent_task_id"],
-                 next_due.isoformat(), task["assigned_to"], task["recurrence"]),
+                 next_due.isoformat(), task["assigned_to"], task["recurrence"], interval),
             )
             new_id = cursor.lastrowid
             # Copy tags
@@ -241,7 +255,8 @@ async def cmd_done(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     "INSERT INTO task_tags (task_id, tag) VALUES (?, ?)",
                     (new_id, tr["tag"]),
                 )
-            msg += f"\n🔁 Next ({task['recurrence']}): #{new_id} due {next_due}"
+            label = _format_recurrence(task["recurrence"], interval)
+            msg += f"\n🔁 Next ({label}): #{new_id} due {next_due}"
 
         await db.commit()
         await update.message.reply_text(msg)
@@ -417,13 +432,16 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         result, llm_raw = await parse_message(text, db)
 
         if result is None:
-            # LLM completely unavailable
+            # Parse failed: either the LLM was unreachable OR the message was
+            # unparseable/odd. The precise cause is in the services.llm logs
+            # (unreachable -> warning, parse/schema error -> error). Don't assert
+            # "LLM unavailable" to the user, since it usually is available.
             await db.execute(
                 "UPDATE inbox SET processing_status = 'failed' WHERE id = ?",
                 (inbox_id,),
             )
             await db.commit()
-            reply = "⚠️ Couldn't parse that (LLM unavailable). Added to inbox for manual review."
+            reply = "⚠️ Couldn't parse that. Saved to inbox for manual review."
             await update.message.reply_text(reply)
             await _log("out", uid, cid, reply, "handle_message")
             return
@@ -435,10 +453,28 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
 
         if result.intent == "query":
-            # Keep in inbox as pending for review — don't silently discard
+            if result.query is None:
+                # LLM parsed intent=query but didn't fill the query block; degrade gracefully
+                await db.commit()
+                reply = "🔍 I see this is a question, but I couldn't extract the filters. Try /list or /search."
+                await update.message.reply_text(reply)
+                await _log("out", uid, cid, reply, "handle_message")
+                return
+
+            try:
+                rows = await execute_query(result.query, db)
+                reply = format_query_results(rows, result.query)
+            except Exception as e:
+                logger.exception("query execution failed")
+                reply = f"❌ Query failed: {e}"
+
+            # Mark inbox row as processed so it doesn't pile up
+            await db.execute(
+                "UPDATE inbox SET processing_status = 'processed', processed_at = ? WHERE id = ?",
+                (datetime.now().isoformat(), inbox_id),
+            )
             await db.commit()
-            reply = "🔍 Use /list or /search commands for queries. I've kept this in the inbox for review."
-            await update.message.reply_text(reply)
+            await update.message.reply_text(reply, parse_mode=ParseMode.MARKDOWN)
             await _log("out", uid, cid, reply, "handle_message")
             return
 
@@ -467,14 +503,15 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
             cursor = await db.execute(
                 """INSERT INTO tasks (title, description, context, priority,
-                   project_id, due_date, assigned_to, recurrence)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                   project_id, due_date, assigned_to, recurrence, recurrence_interval)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (
                     result.title, result.description, result.context.value,
                     result.priority.value, project_id,
                     result.due_date.isoformat() if result.due_date else None,
                     result.assigned_to,
                     result.recurrence.value if result.recurrence else None,
+                    result.recurrence_interval,
                 ),
             )
             task_id = cursor.lastrowid
@@ -559,14 +596,16 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if task["recurrence"]:
                 from routers.tasks import _next_due_date
                 current_due = date.fromisoformat(task["due_date"]) if task["due_date"] else None
-                next_due = _next_due_date(current_due, task["recurrence"])
+                keys = task.keys()
+                interval = task["recurrence_interval"] if "recurrence_interval" in keys else None
+                next_due = _next_due_date(current_due, task["recurrence"], interval)
                 cursor = await db.execute(
                     """INSERT INTO tasks (title, description, context, status, priority,
-                       project_id, parent_task_id, due_date, assigned_to, recurrence)
-                       VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?)""",
+                       project_id, parent_task_id, due_date, assigned_to, recurrence, recurrence_interval)
+                       VALUES (?, ?, ?, 'todo', ?, ?, ?, ?, ?, ?, ?)""",
                     (task["title"], task["description"], task["context"],
                      task["priority"], task["project_id"], task["parent_task_id"],
-                     next_due.isoformat(), task["assigned_to"], task["recurrence"]),
+                     next_due.isoformat(), task["assigned_to"], task["recurrence"], interval),
                 )
                 new_id = cursor.lastrowid
                 tag_rows = await db.execute_fetchall(
@@ -577,7 +616,8 @@ async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         "INSERT INTO task_tags (task_id, tag) VALUES (?, ?)",
                         (new_id, tr["tag"]),
                     )
-                msg += f"\n🔁 Next ({task['recurrence']}): #{new_id} due {next_due}"
+                label = _format_recurrence(task["recurrence"], interval)
+                msg += f"\n🔁 Next ({label}): #{new_id} due {next_due}"
             await db.commit()
             await query.edit_message_text(msg)
         finally:

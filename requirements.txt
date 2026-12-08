@@ -1,5 +1,7 @@
+-c constraints.txt
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
 python-telegram-bot==21.9
 httpx==0.28.1
 aiosqlite==0.21.0
+pyjwt[crypto]==2.10.1

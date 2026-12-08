@@ -1,4 +1,4 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from datetime import date, timedelta
 
 from database import get_db
@@ -55,5 +55,63 @@ async def get_stats():
             completed_this_week=completed_week[0]["c"],
             inbox_pending=inbox[0]["c"],
         )
+    finally:
+        await db.close()
+
+
+@router.get("/stats/velocity")
+async def get_velocity(days: int = Query(default=90, ge=7, le=365)):
+    """Daily completed/created counts for the last N days."""
+    db = await get_db()
+    try:
+        start = (date.today() - timedelta(days=days)).isoformat()
+
+        completed = await db.execute_fetchall(
+            "SELECT DATE(completed_at) as d, COUNT(*) as c "
+            "FROM tasks WHERE status = 'done' AND completed_at >= ? "
+            "GROUP BY DATE(completed_at) ORDER BY d",
+            (start,),
+        )
+        created = await db.execute_fetchall(
+            "SELECT DATE(created_at) as d, COUNT(*) as c "
+            "FROM tasks WHERE created_at >= ? "
+            "GROUP BY DATE(created_at) ORDER BY d",
+            (start,),
+        )
+
+        # Avg completion time (done tasks with both dates)
+        avg_cycle = await db.execute_fetchall(
+            "SELECT AVG(julianday(completed_at) - julianday(created_at)) as avg_days "
+            "FROM tasks WHERE status = 'done' AND completed_at IS NOT NULL AND created_at IS NOT NULL "
+            "AND completed_at >= ?",
+            (start,),
+        )
+
+        # Streak: consecutive days with at least 1 completion
+        streak = 0
+        d = date.today()
+        completed_set = {r["d"] for r in completed}
+        while d.isoformat() in completed_set or (d == date.today()):
+            if d.isoformat() in completed_set:
+                streak += 1
+            elif d != date.today():
+                break
+            d -= timedelta(days=1)
+
+        # By context velocity (last 30 days)
+        ctx_vel = await db.execute_fetchall(
+            "SELECT context, COUNT(*) as c FROM tasks "
+            "WHERE status = 'done' AND completed_at >= ? GROUP BY context",
+            ((date.today() - timedelta(days=30)).isoformat(),),
+        )
+
+        # Backlog growth (open tasks over time - snapshot approach via created/completed)
+        return {
+            "completed": [{"date": r["d"], "count": r["c"]} for r in completed],
+            "created": [{"date": r["d"], "count": r["c"]} for r in created],
+            "avg_cycle_days": round(avg_cycle[0]["avg_days"] or 0, 1),
+            "current_streak": streak,
+            "by_context_30d": {r["context"]: r["c"] for r in ctx_vel},
+        }
     finally:
         await db.close()

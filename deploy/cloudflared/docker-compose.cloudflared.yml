@@ -1,0 +1,22 @@
+# Cloudflare Tunnel for TaskTracker. No inbound router port is opened: cloudflared
+# makes an outbound-only connection to Cloudflare and serves the app through it.
+#
+# Apply from the project directory, as an overlay on the main compose file:
+#   docker compose -f docker-compose.yml -f deploy/cloudflared/docker-compose.cloudflared.yml up -d
+#
+# CF_TUNNEL_TOKEN comes from the Cloudflare Zero Trust dashboard (Networks -> Tunnels ->
+# your tunnel -> Install connector -> Docker; copy the token from the --token argument).
+# Put it in your .env file (never commit it) or export it.
+#
+# Because this overlay joins the same compose project, cloudflared shares the network with
+# the `tasktracker` service and reaches it at http://tasktracker:8099. Use that URL as the
+# tunnel's public hostname service in the dashboard. See docs/REMOTE-ACCESS.md.
+
+services:
+  cloudflared:
+    image: cloudflare/cloudflared:2026.11.2
+    container_name: tasktracker-cloudflared
+    command: tunnel --no-autoupdate run --token ${CF_TUNNEL_TOKEN}
+    restart: unless-stopped
+    depends_on:
+      - tasktracker

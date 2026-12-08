@@ -1,9 +1,24 @@
 from fastapi import APIRouter
-from datetime import date, timedelta
+from fastapi.responses import Response
+from datetime import date, datetime, timedelta
+import io
+import re
+import zipfile
 
 from database import get_db
 
 router = APIRouter(prefix="/api/export", tags=["export"])
+
+
+def _yaml_str(s) -> str:
+    if s is None:
+        return '""'
+    return '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _slug(s: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9]+", "-", (s or "").lower()).strip("-")
+    return s[:50] or "task"
 
 
 @router.get("/tasks")
@@ -227,5 +242,229 @@ async def export_weekly():
             "completed": [dict(r) for r in completed],
             "still_overdue": [dict(r) for r in overdue],
         }
+    finally:
+        await db.close()
+
+
+@router.get("/review")
+async def generate_weekly_review():
+    """Generate a weekly review note in Markdown (with YAML frontmatter, ready for an
+    Obsidian vault or any notes folder) and return it with a short summary."""
+    db = await get_db()
+    try:
+        today = date.today()
+        week_ago = today - timedelta(days=7)
+        week_end = today + timedelta(days=7)
+        date_str = today.isoformat()
+
+        # Gather all data
+        total = await db.execute_fetchall(
+            "SELECT COUNT(*) as c FROM tasks WHERE status NOT IN ('done', 'cancelled')"
+        )
+        overdue_count = await db.execute_fetchall(
+            "SELECT COUNT(*) as c FROM tasks WHERE due_date < ? AND status NOT IN ('done', 'cancelled')",
+            (date_str,),
+        )
+        completed_week = await db.execute_fetchall(
+            "SELECT COUNT(*) as c FROM tasks WHERE status = 'done' AND completed_at >= ?",
+            (week_ago.isoformat(),),
+        )
+        added_week = await db.execute_fetchall(
+            "SELECT COUNT(*) as c FROM tasks WHERE created_at >= ?",
+            (week_ago.isoformat(),),
+        )
+
+        # Overdue tasks
+        overdue_rows = await db.execute_fetchall(
+            """SELECT t.id, t.title, t.context, t.priority, t.due_date, p.name as project_name
+               FROM tasks t LEFT JOIN projects p ON t.project_id = p.id
+               WHERE t.due_date < ? AND t.status NOT IN ('done', 'cancelled')
+               ORDER BY t.due_date""",
+            (date_str,),
+        )
+
+        # Due this week
+        due_rows = await db.execute_fetchall(
+            """SELECT t.id, t.title, t.context, t.priority, t.due_date, p.name as project_name
+               FROM tasks t LEFT JOIN projects p ON t.project_id = p.id
+               WHERE t.due_date BETWEEN ? AND ? AND t.status NOT IN ('done', 'cancelled')
+               ORDER BY t.due_date""",
+            (date_str, week_end.isoformat()),
+        )
+
+        # Completed this week
+        completed_rows = await db.execute_fetchall(
+            """SELECT t.id, t.title, t.context, t.completed_at, p.name as project_name
+               FROM tasks t LEFT JOIN projects p ON t.project_id = p.id
+               WHERE t.status = 'done' AND t.completed_at >= ?
+               ORDER BY t.completed_at DESC""",
+            (week_ago.isoformat(),),
+        )
+
+        # Build markdown
+        lines = [
+            f"# Weekly Review — {date_str}",
+            "",
+            "## Summary",
+            f"- **Active tasks**: {total[0]['c']}",
+            f"- **Overdue**: {overdue_count[0]['c']}",
+            f"- **Completed this week**: {completed_week[0]['c']}",
+            f"- **Added this week**: {added_week[0]['c']}",
+            "",
+        ]
+
+        if overdue_rows:
+            lines.append("## Overdue Tasks")
+            for r in overdue_rows:
+                days = (today - date.fromisoformat(r["due_date"])).days
+                proj = f" → {r['project_name']}" if r["project_name"] else ""
+                lines.append(f"- [ ] #{r['id']} {r['title']} ({r['context']}{proj}) — **{days}d overdue** — {r['priority']}")
+            lines.append("")
+
+        if due_rows:
+            lines.append("## Due This Week")
+            for r in due_rows:
+                proj = f" → {r['project_name']}" if r["project_name"] else ""
+                lines.append(f"- [ ] #{r['id']} {r['title']} ({r['context']}{proj}) — due {r['due_date']} — {r['priority']}")
+            lines.append("")
+
+        if completed_rows:
+            lines.append("## Completed This Week")
+            for r in completed_rows:
+                done_date = r["completed_at"][:10] if r["completed_at"] else "?"
+                proj = f" → {r['project_name']}" if r["project_name"] else ""
+                lines.append(f"- [x] #{r['id']} {r['title']} ({r['context']}{proj}) — done {done_date}")
+            lines.append("")
+
+        lines.append("## Reflection")
+        lines.append("")
+        lines.append("*What went well this week?*")
+        lines.append("")
+        lines.append("*What needs improvement?*")
+        lines.append("")
+        lines.append("*Top 3 priorities for next week:*")
+        lines.append("1. ")
+        lines.append("2. ")
+        lines.append("3. ")
+
+        body = "\n".join(lines)
+
+        # Build frontmatter
+        filename = f"{date_str}-weekly-review.md"
+        content = f"""---
+title: "Weekly Review — {date_str}"
+type: review
+date: {date_str}
+source: tasktracker
+relevance: high
+area: "[[Personal]]"
+tags:
+  - weekly-review
+  - tasktracker
+  - auto-generated
+---
+
+{body}
+"""
+
+        return {
+            "status": "ok",
+            "filename": filename,
+            "markdown": content,
+            "summary": {
+                "active": total[0]["c"],
+                "overdue": overdue_count[0]["c"],
+                "completed_this_week": completed_week[0]["c"],
+                "added_this_week": added_week[0]["c"],
+            },
+            "preview": body[:500],
+        }
+    finally:
+        await db.close()
+
+
+@router.get("/markdown")
+async def export_markdown(include_done: bool = True, include_cancelled: bool = False):
+    """Portable export: a zip of one Markdown file per task and project, each with
+    YAML frontmatter. Drop the contents into any Obsidian vault, or grep/git them."""
+    db = await get_db()
+    try:
+        projects = await db.execute_fetchall("SELECT * FROM projects")
+        proj_name = {p["id"]: p["name"] for p in projects}
+
+        conds = []
+        if not include_cancelled:
+            conds.append("status != 'cancelled'")
+        if not include_done:
+            conds.append("status != 'done'")
+        where = (" WHERE " + " AND ".join(conds)) if conds else ""
+        tasks = await db.execute_fetchall(f"SELECT * FROM tasks{where}")
+
+        tags_by = {}
+        for r in await db.execute_fetchall("SELECT task_id, tag FROM task_tags"):
+            tags_by.setdefault(r["task_id"], []).append(r["tag"])
+        notes_by = {}
+        for r in await db.execute_fetchall(
+            "SELECT task_id, content, source, created_at FROM notes WHERE task_id IS NOT NULL ORDER BY created_at"
+        ):
+            notes_by.setdefault(r["task_id"], []).append(r)
+
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for p in projects:
+                fm = [
+                    "---",
+                    f"type: project",
+                    f"id: {p['id']}",
+                    f"name: {_yaml_str(p['name'])}",
+                    f"context: {p['context']}",
+                    f"status: {p['status']}",
+                    "---",
+                    "",
+                    f"# {p['name']}",
+                    "",
+                    p["description"] or "",
+                    "",
+                ]
+                z.writestr(f"Projects/{p['id']}-{_slug(p['name'])}.md", "\n".join(fm) + "\n")
+
+            for t in tasks:
+                tid = t["id"]
+                tags = tags_by.get(tid, [])
+                fm = [
+                    "---",
+                    f"type: task",
+                    f"id: {tid}",
+                    f"title: {_yaml_str(t['title'])}",
+                    f"context: {t['context']}",
+                    f"status: {t['status']}",
+                    f"priority: {t['priority']}",
+                    (f"project: {_yaml_str(proj_name.get(t['project_id']))}" if t["project_id"] else "project: null"),
+                    f"due_date: {t['due_date'] or 'null'}",
+                    f"tags: [{', '.join(tags)}]",
+                    f"created: {t['created_at']}",
+                    f"updated: {t['updated_at']}",
+                    "---",
+                    "",
+                    f"# {t['title']}",
+                    "",
+                ]
+                body = []
+                if t["description"]:
+                    body += [t["description"], ""]
+                tnotes = notes_by.get(tid, [])
+                if tnotes:
+                    body.append("## Notes")
+                    for n in tnotes:
+                        body.append(f"- {n['content']}  _({n['source']}, {n['created_at']})_")
+                    body.append("")
+                z.writestr(f"Tasks/{tid}-{_slug(t['title'])}.md", "\n".join(fm + body) + "\n")
+
+        stamp = date.today().isoformat()
+        return Response(
+            content=buf.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="tasktracker-vault-{stamp}.zip"'},
+        )
     finally:
         await db.close()

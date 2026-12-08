@@ -2,7 +2,7 @@ import aiosqlite
 from pathlib import Path
 from config import DB_PATH
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 6
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS projects (
@@ -10,7 +10,7 @@ CREATE TABLE IF NOT EXISTS projects (
     name TEXT NOT NULL,
     description TEXT,
     context TEXT NOT NULL CHECK(context IN ('pro', 'perso', 'family', 'community')),
-    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'on_hold', 'completed', 'archived')),
+    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'on_hold', 'sustainment', 'completed', 'archived')),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
@@ -79,6 +79,32 @@ CREATE TABLE IF NOT EXISTS telegram_log (
 CREATE INDEX IF NOT EXISTS idx_telegram_log_created ON telegram_log(created_at);
 CREATE INDEX IF NOT EXISTS idx_telegram_log_direction ON telegram_log(direction);
 
+CREATE TABLE IF NOT EXISTS activity (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    actor TEXT NOT NULL DEFAULT 'system',
+    action TEXT NOT NULL,
+    field TEXT,
+    old_value TEXT,
+    new_value TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS idx_activity_task ON activity(task_id);
+CREATE INDEX IF NOT EXISTS idx_activity_created ON activity(created_at);
+
+CREATE TABLE IF NOT EXISTS task_links (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    from_task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    to_task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    link_type TEXT NOT NULL DEFAULT 'blocks' CHECK(link_type IN ('blocks', 'related', 'duplicate')),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE(from_task_id, to_task_id, link_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_task_links_from ON task_links(from_task_id);
+CREATE INDEX IF NOT EXISTS idx_task_links_to ON task_links(to_task_id);
+
 CREATE TABLE IF NOT EXISTS schema_version (
     version INTEGER PRIMARY KEY
 );
@@ -131,7 +157,7 @@ async def init_db():
             current = 3
 
         if current < 4:
-            # Add 'community' to context CHECK constraints — requires table recreation
+            # Add the 'community' context to the CHECK constraints (needs a table rebuild)
             # Projects table
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS projects_new (
@@ -179,8 +205,48 @@ async def init_db():
             await db.execute("CREATE INDEX IF NOT EXISTS idx_tasks_project ON tasks(project_id)")
 
             await db.execute(
-                "UPDATE schema_version SET version = ?", (SCHEMA_VERSION,)
+                "UPDATE schema_version SET version = ?", (4,)
             )
+            current = 4
+
+        if current < 5:
+            # Custom-interval recurrence: e.g. weekly + interval=6 = every 6 weeks
+            try:
+                await db.execute(
+                    "ALTER TABLE tasks ADD COLUMN recurrence_interval INTEGER"
+                )
+            except Exception:
+                pass  # Column already exists
+            await db.execute(
+                "UPDATE schema_version SET version = ?", (5,)
+            )
+            current = 5
+
+        if current < 6:
+            # Add 'sustainment' to the project status CHECK constraint (needs a table rebuild)
+            await db.execute("PRAGMA foreign_keys=OFF")
+            await db.execute("""
+                CREATE TABLE projects_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    name TEXT NOT NULL,
+                    description TEXT,
+                    context TEXT NOT NULL CHECK(context IN ('pro', 'perso', 'family', 'community')),
+                    status TEXT NOT NULL DEFAULT 'active' CHECK(status IN ('active', 'on_hold', 'sustainment', 'completed', 'archived')),
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )
+            """)
+            await db.execute(
+                "INSERT INTO projects_new (id, name, description, context, status, created_at, updated_at) "
+                "SELECT id, name, description, context, status, created_at, updated_at FROM projects"
+            )
+            await db.execute("DROP TABLE projects")
+            await db.execute("ALTER TABLE projects_new RENAME TO projects")
+            await db.execute("PRAGMA foreign_keys=ON")
+            await db.execute(
+                "UPDATE schema_version SET version = ?", (6,)
+            )
+            current = 6
 
         await db.commit()
     finally:

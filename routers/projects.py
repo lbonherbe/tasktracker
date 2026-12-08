@@ -30,7 +30,8 @@ async def list_projects(
             f"""SELECT p.*,
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
                     AND t.status NOT IN ('done', 'cancelled')) as task_count,
-                   (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) as total_tasks,
+                   (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
+                    AND t.status != 'cancelled') as total_tasks,
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
                     AND t.status = 'done') as done_tasks
                FROM projects p WHERE {where}
@@ -61,6 +62,7 @@ async def create_project(project: ProjectCreate):
         )
         await db.commit()
         pid = cursor.lastrowid
+
         rows = await db.execute_fetchall("SELECT * FROM projects WHERE id = ?", (pid,))
         r = rows[0]
         return ProjectResponse(
@@ -106,7 +108,8 @@ async def update_project(project_id: int, update: ProjectUpdate):
             """SELECT p.*,
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
                     AND t.status NOT IN ('done', 'cancelled')) as task_count,
-                   (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id) as total_tasks,
+                   (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
+                    AND t.status != 'cancelled') as total_tasks,
                    (SELECT COUNT(*) FROM tasks t WHERE t.project_id = p.id
                     AND t.status = 'done') as done_tasks
                FROM projects p WHERE p.id = ?""",
